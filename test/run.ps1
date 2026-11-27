@@ -119,6 +119,7 @@ $Created = [ordered]@{
     "msexchangeserver_management_role_assignment.recipients" = "TF-CI-Assign-Recipients"
     "msexchangeserver_management_role_assignment.config"     = "TF-CI-Assign-Config"
     "msexchangeserver_management_role_assignment.exclusive"  = "TF-CI-Assign-Exclusive"
+    "msexchangeserver_role_assignment_policy.test"           = "TF-CI-Policy"
 }
 # Organization-wide objects imported by main.tf and never destroyed.
 $Keep = @("msexchangeserver_organization_config.this", "msexchangeserver_transport_config.this",
@@ -154,7 +155,7 @@ $ListTypes = @("accepted_domain", "remote_domain", "transport_rule", "owa_mailbo
     "exchange_certificate_services", "transport_service", "frontend_transport_service", "pop_settings", "imap_settings",
     "admin_audit_log_config", "journal_rule", "activesync_organization_settings", "activesync_device_access_rule",
     "authentication_policy", "address_list", "global_address_list", "offline_address_book", "address_book_policy",
-    "management_scope", "role_group", "management_role", "management_role_assignment")
+    "management_scope", "role_group", "management_role", "management_role_assignment", "role_assignment_policy")
 
 function Write-Log([string[]]$Lines) { if ($Lines.Count -gt 0) { Add-Content -Path $Log -Value $Lines -Encoding UTF8 } }
 function Write-Step([string]$Message) { Write-Host ""; Write-Host "==> $Message" -ForegroundColor Yellow; Write-Log "", "==> $Message" }

@@ -666,3 +666,184 @@ func TestListSkipsBuiltInAssignments(t *testing.T) {
 `)
 	expectLines(t, out, `list: ["Mail Recipients-Paris Helpdesk"]`)
 }
+
+// policyAuth replaces auth.ps1 for role_assignment_policy.ps1: three policies
+// (the built-in default, a custom one whose roles Exchange writes as
+// "\<role>", and a custom one somebody made the default outside Terraform) and
+// the assignments that give them their roles. Like Exchange,
+// Remove-RoleAssignmentPolicy refuses a policy that still has assignments.
+const policyAuth = `param([string]$Server = "", [string]$Username = "", [string]$Password = "")
+$BridgeRole = "Mailbox"
+$BridgeNoConfirm = @{ Confirm = $false }
+function global:Start-Sleep { param([int]$Seconds) }
+if (-not (Get-Variable -Scope Global -Name Policies -ErrorAction SilentlyContinue)) {
+    $global:Calls = [System.Collections.Generic.List[string]]::new()
+    $global:Policies = [ordered]@{}
+    $global:Assignments = [ordered]@{}
+    function global:Add-StubPolicy($Name, $IsDefault, $Slash, [string[]]$Roles) {
+        $global:Policies[$Name] = [pscustomobject]@{ Name = $Name; Description = "stub"; IsDefault = $IsDefault; Slash = $Slash }
+        foreach ($r in $Roles) { Add-StubAssignment $Name $r }
+    }
+    function global:Add-StubAssignment($Policy, $Role) {
+        $n = "$Role-$Policy"
+        $global:Assignments[$n] = [pscustomobject]@{ Name = $n; Role = $Role; RoleAssigneeName = $Policy; RoleAssigneeType = "RoleAssignmentPolicy" }
+    }
+    Add-StubPolicy "Default Role Assignment Policy" $true $false @("MyBaseOptions", "MyContactInformation")
+    Add-StubPolicy "Paris Users" $false $true @("MyBaseOptions", "MyContactInformation")
+    Add-StubPolicy "Lyon Users" $true $false @("MyBaseOptions")
+}
+function global:Format-StubCall($Verb, $Bound) {
+    $parts = foreach ($k in ($Bound.Keys | Sort-Object)) {
+        if ($k -in "Identity", "Confirm") { continue }
+        "$k=" + $(if ($null -eq $Bound[$k]) { "<null>" } else { @($Bound[$k]) -join "," })
+    }
+    $global:Calls.Add("$Verb " + ($parts -join " "))
+}
+function global:Get-RoleAssignmentPolicy { param($Identity, $ResultSize)
+    $found = @($global:Policies.Values | Where-Object { -not $Identity -or $_.Name -eq $Identity })
+    if ($Identity -and $found.Count -eq 0) { throw "The operation couldn't be performed because object '$Identity' couldn't be found on 'DC01.contoso.com'." }
+    foreach ($p in $found) {
+        $roles = @($global:Assignments.Values | Where-Object { $_.RoleAssigneeName -eq $p.Name } | ForEach-Object { if ($p.Slash) { "\" + $_.Role } else { $_.Role } })
+        [pscustomobject]@{ Name = $p.Name; Description = $p.Description; IsDefault = $p.IsDefault; AssignedRoles = $roles }
+    }
+}
+function global:New-RoleAssignmentPolicy { param($Name, $Description, [string[]]$Roles)
+    Format-StubCall "NewPolicy" $PSBoundParameters
+    $d = if ($PSBoundParameters.ContainsKey("Description")) { $Description } else { "" }
+    $global:Policies[$Name] = [pscustomobject]@{ Name = $Name; Description = $d; IsDefault = $false; Slash = $false }
+    foreach ($r in $Roles) { Add-StubAssignment $Name $r }
+}
+function global:Set-RoleAssignmentPolicy { param($Identity, $Description)
+    Format-StubCall "SetPolicy" $PSBoundParameters
+    $global:Policies[$Identity].Description = $Description
+}
+function global:Remove-RoleAssignmentPolicy { param($Identity, $Confirm)
+    if ($Confirm -ne $false) { throw "Remove-RoleAssignmentPolicy asked for a confirmation" }
+    if (@($global:Assignments.Values | Where-Object { $_.RoleAssigneeName -eq $Identity }).Count -gt 0) {
+        throw "The role assignment policy $Identity can't be removed: it must have at least one role assignment removed first."
+    }
+    $global:Calls.Add("RemovePolicy $Identity")
+    $global:Policies.Remove($Identity)
+}
+function global:Get-ManagementRoleAssignment { param($RoleAssignee, $Role, $ResultSize)
+    @($global:Assignments.Values | Where-Object { (-not $RoleAssignee -or $_.RoleAssigneeName -eq $RoleAssignee) -and (-not $Role -or $_.Role -eq $Role) })
+}
+function global:New-ManagementRoleAssignment { param($Policy, $Role)
+    Format-StubCall "NewAssignment" $PSBoundParameters
+    Add-StubAssignment $Policy $Role
+}
+function global:Remove-ManagementRoleAssignment { param($Identity, $Confirm)
+    if ($Confirm -ne $false) { throw "Remove-ManagementRoleAssignment asked for a confirmation" }
+    $global:Calls.Add("RemoveAssignment $Identity")
+    $global:Assignments.Remove($Identity)
+}
+`
+
+// runPolicyScripts runs the steps of body against role_assignment_policy.ps1
+// and list.ps1 with the fake cmdlets.
+func runPolicyScripts(t *testing.T, body string) string {
+	t.Helper()
+	pwsh, err := exec.LookPath("pwsh")
+	if err != nil {
+		t.Skip("pwsh not installed")
+	}
+	dir := t.TempDir()
+	for _, name := range []string{"role_assignment_policy.ps1", "list.ps1", "common.ps1"} {
+		data, err := os.ReadFile(filepath.Join("scripts", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, content := range map[string]string{"auth.ps1": policyAuth, "driver.ps1": roleDriver + body} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := exec.Command(pwsh, "-NoProfile", "-NonInteractive", "-File", filepath.Join(dir, "driver.ps1")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	return string(out)
+}
+
+// Destroying the default role assignment policy must fail before any of its
+// assignments is removed (the policy would be left without roles): the
+// built-in one, and a custom one somebody made the default outside Terraform.
+func TestPolicyDeleteRefusesDefaultBeforeAnyRemoval(t *testing.T) {
+	out := runPolicyScripts(t, `
+Step "builtin" role_assignment_policy.ps1 Delete "Default Role Assignment Policy" $null
+Step "custom" role_assignment_policy.ps1 Delete "Lyon Users" $null
+"assignments left: " + $global:Assignments.Count
+`)
+	expectLines(t, out,
+		"RoleAssignmentPolicy Delete failed: Default Role Assignment Policy is the default role assignment policy: "+
+			"make another policy the default first, or stop managing it with a removed block (destroy = false).",
+		"builtin calls: \n",
+		"RoleAssignmentPolicy Delete failed: Lyon Users is the default role assignment policy:",
+		"custom calls: \n",
+		"assignments left: 5",
+	)
+}
+
+// A policy that is not the default is emptied, then removed: Exchange refuses
+// the removal of a policy that still has assignments. A policy that is gone is
+// not an error.
+func TestPolicyDeleteRemovesAssignmentsThenPolicy(t *testing.T) {
+	out := runPolicyScripts(t, `
+Step "delete" role_assignment_policy.ps1 Delete "Paris Users" $null
+Step "gone" role_assignment_policy.ps1 Delete "Nope" $null
+`)
+	expectLines(t, out,
+		"delete: {}",
+		"delete calls: RemoveAssignment MyBaseOptions-Paris Users; RemoveAssignment MyContactInformation-Paris Users; RemovePolicy Paris Users\n",
+		"gone: {}", "gone calls: \n",
+	)
+}
+
+// Exchange may write a role as "\<role>": the script gives the role name, the
+// way the configuration has it, and a role already there is not added again.
+func TestPolicyRolesLeafNames(t *testing.T) {
+	out := runPolicyScripts(t, `
+Step "get" role_assignment_policy.ps1 Get "Paris Users" $null
+Step "same" role_assignment_policy.ps1 Update "Paris Users" @{ Roles = @("MyContactInformation", "mybaseoptions"); Description = "stub" }
+Step "missing" role_assignment_policy.ps1 Get "Nope" $null
+`)
+	expectLines(t, out,
+		`"Roles":["MyBaseOptions","MyContactInformation"]`,
+		"same calls: \n",
+		"missing: \n",
+	)
+}
+
+// The script creates the policy with its roles and its description, and on
+// update adds the roles that are missing, removes the assignments of the
+// roles that are left out, and writes the description only when it differs.
+// The built-in policy can be read, never changed.
+func TestPolicyScript(t *testing.T) {
+	out := runPolicyScripts(t, `
+Step "create" role_assignment_policy.ps1 Create "TF-CI-Policy" @{ Roles = @("MyBaseOptions", "MyName"); Description = "test" }
+Step "update" role_assignment_policy.ps1 Update "TF-CI-Policy" @{ Roles = @("MyBaseOptions", "MyContactInformation"); Description = "changed" }
+Step "builtin" role_assignment_policy.ps1 Update "Default Role Assignment Policy" @{ Roles = @("MyBaseOptions"); Description = "x" }
+Step "builtin-get" role_assignment_policy.ps1 Get "Default Role Assignment Policy" $null
+`)
+	expectLines(t, out,
+		"create calls: NewPolicy Description=test Name=TF-CI-Policy Roles=MyBaseOptions,MyName\n",
+		`"Name":"TF-CI-Policy","Description":"test","IsDefault":false,"Roles":["MyBaseOptions","MyName"]`,
+		"update calls: SetPolicy Description=changed; NewAssignment Policy=TF-CI-Policy Role=MyContactInformation; RemoveAssignment MyName-TF-CI-Policy\n",
+		"RoleAssignmentPolicy Update failed: Default Role Assignment Policy is a built-in role assignment policy: it can be read, not changed.",
+		"builtin calls: \n",
+		`"IsDefault":true`,
+	)
+}
+
+// terraform query lists the custom policies: the built-in one is read with
+// the data source.
+func TestListSkipsBuiltInPolicies(t *testing.T) {
+	out := runPolicyScripts(t, `
+"list: " + (& "$PSScriptRoot/list.ps1" -Noun RoleAssignmentPolicy -Property Name 2>&1)
+`)
+	expectLines(t, out, `list: ["Paris Users","Lyon Users"]`)
+}

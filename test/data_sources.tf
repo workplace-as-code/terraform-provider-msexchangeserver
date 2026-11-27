@@ -288,3 +288,27 @@ data "msexchangeserver_management_role_assignment" "organization_management" {
     }
   }
 }
+
+data "msexchangeserver_role_assignment_policy" "test" {
+  name       = msexchangeserver_role_assignment_policy.test.name
+  depends_on = [msexchangeserver_role_assignment_policy.test]
+
+  lifecycle {
+    postcondition {
+      condition     = length(self.roles) == 1
+      error_message = "The data source did not read the roles of the test policy."
+    }
+  }
+}
+
+# The built-in policy is read, never managed (and never imported by run.ps1).
+data "msexchangeserver_role_assignment_policy" "default" {
+  name = "Default Role Assignment Policy"
+
+  lifecycle {
+    postcondition {
+      condition     = length(self.roles) > 0
+      error_message = "The data source did not read the roles of the default role assignment policy."
+    }
+  }
+}

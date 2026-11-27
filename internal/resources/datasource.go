@@ -30,6 +30,7 @@ var dataSourceResources = []dataSourceResource{
 	{NewManagementRoleAssignmentResource, "name"},
 	{NewMobileDeviceMailboxPolicyResource, "name"},
 	{NewOwaMailboxPolicyResource, "name"},
+	{NewRoleAssignmentPolicyResource, "name"},
 	{NewRemoteDomainResource, "name"},
 	{NewRetentionPolicyResource, "name"},
 	{NewTransportRuleResource, "name"},

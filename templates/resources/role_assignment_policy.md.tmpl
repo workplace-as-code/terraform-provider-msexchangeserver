@@ -1,0 +1,50 @@
+---
+page_title: "{{.Name}} ({{.Type}}) - {{.ProviderName}}"
+subcategory: "Role-based access control"
+description: |-
+{{ .Description | plainmarkdown | trimspace | prefixlines "  " }}
+---
+
+# {{.Name}} ({{.Type}})
+
+{{ .Description | trimspace }}
+
+## Example Usage
+
+{{ tffile .ExampleFile }}
+
+{{ .SchemaMarkdown | trimspace }}
+
+## Roles
+
+The policy owns its roles: Terraform adds the role assignments that are missing and removes the ones that are left out of `roles`. A role given to the policy outside Terraform shows as a change.
+
+The built-in *Default Role Assignment Policy* can be read with the data source, not changed. A policy that is the default is never destroyed: Terraform stops with an error, and a `removed` block with `destroy = false` stops managing it. Edge Transport servers have no role-based access control.
+
+## Permissions
+
+The provider's account needs the **Role Management** role, which the **Organization Management** role group includes and the role group created by [`tools/new_role_group.ps1`](https://github.com/workplace-as-code/terraform-provider-msexchangeserver/blob/main/tools/new_role_group.ps1) gets with `-IncludeRoleManagement`. See the [Authentication guide](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/guides/authentication).
+
+## Microsoft documentation
+
+- [`New-RoleAssignmentPolicy`](https://learn.microsoft.com/powershell/module/exchangepowershell/new-roleassignmentpolicy?view=exchange-ps)
+- [`Get-RoleAssignmentPolicy`](https://learn.microsoft.com/powershell/module/exchangepowershell/get-roleassignmentpolicy?view=exchange-ps)
+- [`Set-RoleAssignmentPolicy`](https://learn.microsoft.com/powershell/module/exchangepowershell/set-roleassignmentpolicy?view=exchange-ps)
+- [`Remove-RoleAssignmentPolicy`](https://learn.microsoft.com/powershell/module/exchangepowershell/remove-roleassignmentpolicy?view=exchange-ps)
+- [`New-ManagementRoleAssignment`](https://learn.microsoft.com/powershell/module/exchangepowershell/new-managementroleassignment?view=exchange-ps)
+
+## Import
+
+Import using the policy name:
+
+{{ tffile .ImportIDConfigFile }}
+
+Or by identity (Terraform 1.12 and later):
+
+{{ tffile .ImportIdentityConfigFile }}
+
+Or with the CLI:
+
+{{ codefile "shell" .ImportFile }}
+
+To import every existing object at once, see [Import an existing organization](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/guides/import_existing).

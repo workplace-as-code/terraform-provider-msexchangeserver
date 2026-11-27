@@ -428,3 +428,8 @@ Set-ManagementRoleAssignment RecipientOrganizationalUnitScope
 Set-ManagementRoleAssignment RecipientRelativeWriteScope
 Set-ManagementRoleAssignment CustomConfigWriteScope
 Set-ManagementRoleAssignment ExclusiveConfigWriteScope
+New-RoleAssignmentPolicy Name
+New-RoleAssignmentPolicy Description
+New-RoleAssignmentPolicy Roles
+Set-RoleAssignmentPolicy Description
+New-ManagementRoleAssignment Policy
