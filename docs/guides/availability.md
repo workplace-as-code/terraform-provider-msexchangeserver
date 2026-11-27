@@ -44,6 +44,15 @@ See the [Authentication guide](https://registry.terraform.io/providers/workplace
 | [`msexchangeserver_address_book_policy`](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/resources/address_book_policy) | Assigning the policy to mailboxes is not managed |
 | [`msexchangeserver_authentication_policy`](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/resources/authentication_policy) | Exchange 2019 CU2 and later; the organization default is set on `msexchangeserver_organization_config` |
 
+## Role-based access control
+
+Mailbox servers only: Edge Transport servers have no role-based access control.
+
+| Resource | Notes |
+|---|---|
+| [`msexchangeserver_management_scope`](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/resources/management_scope) | One kind of filter per scope: recipients, servers or databases |
+| [`msexchangeserver_role_group`](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/resources/role_group) | Members and managers are not managed; built-in role groups can be read, not changed |
+
 ## Servers
 
 Objects that exist once per server, and mailbox databases: the resources adopt them by server or database name and never create or remove them. Certificates are the exception: the provider imports and removes them.

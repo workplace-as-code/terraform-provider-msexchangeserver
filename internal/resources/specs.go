@@ -556,6 +556,59 @@ var objectSpecs = []objectSpec{
 		},
 	},
 	{
+		typeName: "management_scope",
+		noun:     "ManagementScope",
+		description: "Manages a management scope: the recipients, servers or databases that a role assignment " +
+			"can act on, selected by an OPATH filter",
+		notes: "A scope takes one kind of filter: recipients (`recipient_restriction_filter` and `recipient_root`), " +
+			"servers (`server_restriction_filter`) or databases (`database_restriction_filter`). A list of servers " +
+			"or databases is not managed: Exchange stores it as a filter.",
+		fields: []field{
+			{
+				name: "recipient_restriction_filter", param: "RecipientRestrictionFilter", property: "RecipientFilter",
+				kind: filterField,
+				desc: "OPATH filter of the recipients in the scope, for example `Department -eq 'Paris'`. " +
+					"Exchange may rewrite it with parentheses: the configured text is kept as long as Exchange " +
+					"returns the text it wrote.",
+			},
+			caselessAttr(stringAttr("recipient_root", "RecipientRoot", "Organizational unit the recipient filter "+
+				"applies to, for example `contoso.com/Paris`.")),
+			{
+				name: "server_restriction_filter", param: "ServerRestrictionFilter", property: "ServerFilter",
+				kind: filterField,
+				desc: "OPATH filter of the servers in the scope, for example `Name -like 'EX*'`. Exchange may " +
+					"rewrite it: the configured text is kept as long as Exchange returns the text it wrote.",
+			},
+			{
+				name: "database_restriction_filter", param: "DatabaseRestrictionFilter", property: "DatabaseFilter",
+				kind: filterField,
+				desc: "OPATH filter of the databases in the scope, for example `Name -like 'DB*'`. Exchange may " +
+					"rewrite it: the configured text is kept as long as Exchange returns the text it wrote.",
+			},
+			{
+				name: "exclusive", param: "Exclusive", kind: boolField, forceNew: true,
+				desc: "An exclusive scope: only the assignments that use it can change its recipients, even for " +
+					"administrators with organization-wide roles. Changing it creates a new scope.",
+			},
+		},
+		planCheck: checkManagementScope,
+	},
+	{
+		typeName: "role_group",
+		noun:     "RoleGroup",
+		script:   "role_group.ps1",
+		description: "Manages a custom role group: an Exchange administration role group whose roles and scopes " +
+			"come from `msexchangeserver_management_role_assignment`",
+		notes: "Members and the managers of the membership (`ManagedBy`) are not managed: they come from your " +
+			"identity management process, and a member added or removed outside Terraform never shows as a " +
+			"change. Built-in role groups (Organization Management, ...) cannot be changed or removed; read them " +
+			"with the data source.",
+		fields: []field{
+			stringAttr("display_name", "DisplayName", "Name shown in the Exchange admin center. Defaults to `name`."),
+			stringAttr("description", "Description", "Description of the role group."),
+		},
+	},
+	{
 		typeName: "client_access_service",
 		noun:     "ClientAccessService",
 		script:   "virtual_directory.ps1",

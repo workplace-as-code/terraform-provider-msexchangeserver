@@ -109,6 +109,10 @@ $Created = [ordered]@{
     "msexchangeserver_global_address_list.test"     = "TF-CI-GAL"
     "msexchangeserver_offline_address_book.test"    = "TF-CI-OAB"
     "msexchangeserver_address_book_policy.test"     = "TF-CI-ABP"
+    "msexchangeserver_management_scope.recipients"  = "TF-CI-Scope-Recipients"
+    "msexchangeserver_management_scope.servers"     = "TF-CI-Scope-Servers"
+    "msexchangeserver_management_scope.databases"   = "TF-CI-Scope-Databases"
+    "msexchangeserver_role_group.test"              = "TF-CI-RoleGroup"
 }
 # Organization-wide objects imported by main.tf and never destroyed.
 $Keep = @("msexchangeserver_organization_config.this", "msexchangeserver_transport_config.this",
@@ -143,7 +147,8 @@ $ListTypes = @("accepted_domain", "remote_domain", "transport_rule", "owa_mailbo
     "outlook_anywhere", "client_access_service", "mailbox_database", "send_connector", "receive_connector", "exchange_certificate",
     "exchange_certificate_services", "transport_service", "frontend_transport_service", "pop_settings", "imap_settings",
     "admin_audit_log_config", "journal_rule", "activesync_organization_settings", "activesync_device_access_rule",
-    "authentication_policy", "address_list", "global_address_list", "offline_address_book", "address_book_policy")
+    "authentication_policy", "address_list", "global_address_list", "offline_address_book", "address_book_policy",
+    "management_scope", "role_group")
 
 function Write-Log([string[]]$Lines) { if ($Lines.Count -gt 0) { Add-Content -Path $Log -Value $Lines -Encoding UTF8 } }
 function Write-Step([string]$Message) { Write-Host ""; Write-Host "==> $Message" -ForegroundColor Yellow; Write-Log "", "==> $Message" }
@@ -434,6 +439,8 @@ try {
     $env:TF_VAR_default_domain = "$($default.Name)"
     $env:TF_VAR_test_remote_mailbox = $RemoteMailbox
     $env:TF_VAR_exchange_server = $Server
+    # The AD domain of the server, for the recipient root of the test scope (its DNS suffix).
+    $env:TF_VAR_test_domain = ($Server -split '\.', 2)[1]
     $env:TF_VAR_test_database = "$($database.Name)"
     $env:TF_VAR_test_database_retention_days = "$retentionDays"
     $env:TF_VAR_test_certificate = $testCertificate
@@ -559,7 +566,8 @@ try {
     Assert-Tf (Invoke-Tf apply -auto-approve -no-color -var phase=update "-target=msexchangeserver_email_address_policy.test") "Recording apply_to_recipients after import"
     # An imported filter holds Exchange's text, with parentheses: the first apply
     # writes the same filter in the configured form.
-    $filters = @("address_list.test", "address_list.child", "address_list.rooms", "global_address_list.test") |
+    $filters = @("address_list.test", "address_list.child", "address_list.rooms", "global_address_list.test",
+        "management_scope.recipients", "management_scope.servers", "management_scope.databases") |
         ForEach-Object { "-target=msexchangeserver_$_" }
     Assert-Tf (Invoke-Tf apply -auto-approve -no-color -var phase=update @filters) "Recording the filters after import"
     Assert-NoChanges "Drift check after import" @("-var", "phase=update")

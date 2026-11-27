@@ -1,0 +1,1 @@
+terraform import msexchangeserver_management_scope.paris_recipients "Paris recipients"

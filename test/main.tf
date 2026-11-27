@@ -20,6 +20,11 @@ variable "exchange_server" {
   type        = string
 }
 
+variable "test_domain" {
+  description = "DNS name of the Active Directory domain of the tested server, for the recipient root of a scope. Set by run.ps1."
+  type        = string
+}
+
 variable "test_database" {
   description = "A mailbox database of the tested server, adopted by the test. Set by run.ps1."
   type        = string
@@ -458,6 +463,36 @@ import {
 resource "msexchangeserver_offline_address_book" "original" {
   name       = var.original_default_oab
   is_default = var.restore ? true : null
+}
+
+# ---------------------------------------------------------------------------
+# Exchange RBAC: one management scope per family (so that each filter changes)
+# and a custom role group. The recipient root moves between two containers that
+# exist in every domain. The scopes and the group are used by the role
+# assignments of the next sections; built-in role groups are only read, by the
+# data sources.
+# ---------------------------------------------------------------------------
+
+resource "msexchangeserver_management_scope" "recipients" {
+  name                         = "TF-CI-Scope-Recipients"
+  recipient_restriction_filter = local.updated ? "CustomAttribute15 -eq 'TF-CI' -and Department -eq 'TF-CI'" : "CustomAttribute15 -eq 'TF-CI'"
+  recipient_root               = local.updated ? "${var.test_domain}/Computers" : "${var.test_domain}/Users"
+}
+
+resource "msexchangeserver_management_scope" "servers" {
+  name                      = "TF-CI-Scope-Servers"
+  server_restriction_filter = local.updated ? "Name -eq '${local.server_name}' -or Name -like 'TF-CI-None*'" : "Name -eq '${local.server_name}'"
+}
+
+resource "msexchangeserver_management_scope" "databases" {
+  name                        = "TF-CI-Scope-Databases"
+  database_restriction_filter = local.updated ? "Name -like 'TF-CI*' -or Name -like 'TF-CI-Other*'" : "Name -like 'TF-CI*'"
+}
+
+resource "msexchangeserver_role_group" "test" {
+  name         = "TF-CI-RoleGroup"
+  display_name = local.updated ? "TF-CI RoleGroup updated" : "TF-CI RoleGroup"
+  description  = local.updated ? "[TF-CI-TEST] updated" : "[TF-CI-TEST] created"
 }
 
 # ---------------------------------------------------------------------------

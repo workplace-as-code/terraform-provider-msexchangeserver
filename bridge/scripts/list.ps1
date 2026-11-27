@@ -56,6 +56,9 @@ try {
             ForEach-Object { [string]$_.Name })
         $objects = @($objects | Where-Object { $edgeServers -notcontains [string](Get-BridgeProp $_ "Name" "") })
     }
+    # terraform query lists custom RBAC objects only: the built-in ones are read
+    # with the data sources.
+    $objects = @($objects | Where-Object { -not (Test-BridgeBuiltIn $Noun $_) })
     $ids = @(foreach ($object in $objects) { [string](Get-BridgeProp $object $Property "") })
     ConvertTo-Json -Compress -InputObject ([string[]]@($ids | Where-Object { $_ }))
 } catch {

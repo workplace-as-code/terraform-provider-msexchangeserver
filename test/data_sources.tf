@@ -199,3 +199,44 @@ data "msexchangeserver_address_list" "child" {
     }
   }
 }
+
+data "msexchangeserver_management_scope" "recipients" {
+  name       = msexchangeserver_management_scope.recipients.name
+  depends_on = [msexchangeserver_management_scope.recipients]
+
+  lifecycle {
+    postcondition {
+      condition     = self.recipient_restriction_filter != null && self.server_restriction_filter == null
+      error_message = "The data source did not read the recipient filter of the scope."
+    }
+  }
+}
+
+data "msexchangeserver_management_scope" "servers" {
+  name       = msexchangeserver_management_scope.servers.name
+  depends_on = [msexchangeserver_management_scope.servers]
+
+  lifecycle {
+    postcondition {
+      condition     = self.server_restriction_filter != null && self.recipient_restriction_filter == null
+      error_message = "The data source did not read the server filter of the scope."
+    }
+  }
+}
+
+data "msexchangeserver_role_group" "test" {
+  name       = msexchangeserver_role_group.test.name
+  depends_on = [msexchangeserver_role_group.test]
+
+  lifecycle {
+    postcondition {
+      condition     = self.id == msexchangeserver_role_group.test.id
+      error_message = "The data source read another object than the test one."
+    }
+  }
+}
+
+# A built-in role group is read, never managed (and never imported by run.ps1).
+data "msexchangeserver_role_group" "organization_management" {
+  name = "Organization Management"
+}

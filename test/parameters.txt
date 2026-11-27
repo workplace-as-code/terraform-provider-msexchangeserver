@@ -29,6 +29,11 @@ New-JournalRule Enabled
 New-JournalRule JournalEmailAddress
 New-JournalRule Recipient
 New-JournalRule Scope
+New-ManagementScope DatabaseRestrictionFilter
+New-ManagementScope Exclusive
+New-ManagementScope RecipientRestrictionFilter
+New-ManagementScope RecipientRoot
+New-ManagementScope ServerRestrictionFilter
 New-OfflineAddressBook AddressLists
 New-OfflineAddressBook GeneratingMailbox
 New-OfflineAddressBook GlobalWebDistributionEnabled
@@ -52,6 +57,8 @@ New-RetentionPolicyTag Comment
 New-RetentionPolicyTag RetentionAction
 New-RetentionPolicyTag RetentionEnabled
 New-RetentionPolicyTag Type
+New-RoleGroup Description
+New-RoleGroup DisplayName
 New-SendConnector AddressSpaces
 New-SendConnector Comment
 New-SendConnector DNSRoutingEnabled
@@ -158,6 +165,10 @@ Set-MailboxDatabase ProhibitSendReceiveQuota
 Set-MailboxDatabase RecoverableItemsQuota
 Set-MailboxDatabase RecoverableItemsWarningQuota
 Set-MailboxDatabase RetainDeletedItemsUntilBackup
+Set-ManagementScope DatabaseRestrictionFilter
+Set-ManagementScope RecipientRestrictionFilter
+Set-ManagementScope RecipientRoot
+Set-ManagementScope ServerRestrictionFilter
 Set-MapiVirtualDirectory ExternalUrl
 Set-MapiVirtualDirectory IISAuthenticationMethods
 Set-MapiVirtualDirectory InternalUrl
@@ -214,6 +225,8 @@ Set-RetentionPolicyTag AgeLimitForRetention
 Set-RetentionPolicyTag Comment
 Set-RetentionPolicyTag RetentionAction
 Set-RetentionPolicyTag RetentionEnabled
+Set-RoleGroup Description
+Set-RoleGroup DisplayName
 Set-SendConnector AddressSpaces
 Set-SendConnector Comment
 Set-SendConnector DNSRoutingEnabled

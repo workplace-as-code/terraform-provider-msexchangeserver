@@ -110,6 +110,56 @@ function Test-BridgeNotFound {
     $Message -match "couldn't be found|could not be found|not found|ObjectNotFound|doesn't exist|does not exist"
 }
 
+# Built-in role groups of Exchange Server (lab, Exchange Server SE): Exchange
+# gives them no property that tells them from custom ones, so they are told
+# apart by name.
+$BridgeBuiltInRoleGroups = @(
+    "Organization Management", "Recipient Management", "View-Only Organization Management",
+    "Public Folder Management", "UM Management", "Help Desk", "Records Management", "Discovery Management",
+    "Server Management", "Delegated Setup", "Hygiene Management", "Compliance Management",
+    "Security Reader", "Security Administrator"
+)
+
+# End-user roles that Exchange derives from other roles: they are not root
+# roles, but Exchange owns them.
+$BridgeBuiltInDerivedRoles = @("MyAddressInformation", "MyDisplayName", "MyMobileInformation", "MyName", "MyPersonalInformation")
+
+$BridgeBuiltInRoleAssignmentPolicy = "Default Role Assignment Policy"
+
+$script:BridgeRoleGroupCache = @{}
+
+# Test-BridgeBuiltIn reports whether an RBAC object belongs to Exchange and
+# must only be read: a built-in role group, a root management role or one of
+# the derived end-user roles, the built-in role assignment policy, and every
+# assignment that is not a regular one of a custom role group (delegating
+# assignments, assignments to a policy or a user, assignments of a built-in
+# role group). Other nouns are never built in.
+function Test-BridgeBuiltIn {
+    param([string]$Noun, $Object)
+    $name = [string](Get-BridgeProp $Object "Name" "")
+    switch ($Noun) {
+        "RoleGroup" { $BridgeBuiltInRoleGroups -contains $name }
+        "ManagementRole" { [bool](Get-BridgeProp $Object "IsRootRole" $true) -or $BridgeBuiltInDerivedRoles -contains $name }
+        "RoleAssignmentPolicy" { $name -eq $BridgeBuiltInRoleAssignmentPolicy }
+        "ManagementRoleAssignment" {
+            $delegation = [string](Get-BridgeProp $Object "RoleAssignmentDelegationType" "")
+            if ([bool](Get-BridgeProp $Object "Delegating" $false) -or ($delegation -and $delegation -ne "Regular")) { return $true }
+            if ([string](Get-BridgeProp $Object "RoleAssigneeType" "") -ne "RoleGroup") { return $true }
+            $group = [string](Get-BridgeProp $Object "RoleAssigneeName" "")
+            if (-not $script:BridgeRoleGroupCache.ContainsKey($group)) {
+                $found = try { @(Invoke-BridgeRetry { Get-RoleGroup -Identity $group }) | Select-Object -First 1 } catch {
+                    if (-not (Test-BridgeNotFound $_.Exception.Message)) { throw }
+                    $null
+                }
+                # A group that cannot be read is not a custom group to change.
+                $script:BridgeRoleGroupCache[$group] = if ($found) { Test-BridgeBuiltIn "RoleGroup" $found } else { $true }
+            }
+            $script:BridgeRoleGroupCache[$group]
+        }
+        default { $false }
+    }
+}
+
 # Get-BridgeProp reads a property that may be missing on some objects or module
 # versions; under StrictMode a direct access to it would throw.
 function Get-BridgeProp {
