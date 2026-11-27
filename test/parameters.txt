@@ -407,3 +407,8 @@ Set-TransportRule SetSCL
 Set-TransportRule FromAddressContainsWords
 Set-TransportRule SubjectContainsWords
 Set-TransportRule AttachmentHasExecutableContent
+New-ManagementRole Name
+New-ManagementRole Parent
+New-ManagementRole Description
+New-ManagementRole EnabledCmdlets
+Set-ManagementRoleEntry Parameters

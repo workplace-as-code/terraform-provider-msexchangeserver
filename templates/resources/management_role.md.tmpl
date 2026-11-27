@@ -1,0 +1,45 @@
+---
+page_title: "{{.Name}} ({{.Type}}) - {{.ProviderName}}"
+subcategory: "Role-based access control"
+description: |-
+{{ .Description | plainmarkdown | trimspace | prefixlines "  " }}
+---
+
+# {{.Name}} ({{.Type}})
+
+{{ .Description | trimspace }}
+
+## Example Usage
+
+{{ tffile .ExampleFile }}
+
+{{ .SchemaMarkdown | trimspace }}
+
+## Permissions
+
+The provider's account needs the **Role Management** role, which the **Organization Management** role group includes and the role group created by [`tools/new_role_group.ps1`](https://github.com/workplace-as-code/terraform-provider-msexchangeserver/blob/main/tools/new_role_group.ps1) gets with `-IncludeRoleManagement`. Built-in roles can be read with the data source, not managed. Edge Transport servers have no role-based access control. See the [Authentication guide](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/guides/authentication).
+
+## Microsoft documentation
+
+- [`New-ManagementRole`](https://learn.microsoft.com/powershell/module/exchangepowershell/new-managementrole?view=exchange-ps)
+- [`Get-ManagementRole`](https://learn.microsoft.com/powershell/module/exchangepowershell/get-managementrole?view=exchange-ps)
+- [`Remove-ManagementRole`](https://learn.microsoft.com/powershell/module/exchangepowershell/remove-managementrole?view=exchange-ps)
+- [`Add-ManagementRoleEntry`](https://learn.microsoft.com/powershell/module/exchangepowershell/add-managementroleentry?view=exchange-ps)
+- [`Set-ManagementRoleEntry`](https://learn.microsoft.com/powershell/module/exchangepowershell/set-managementroleentry?view=exchange-ps)
+- [`Remove-ManagementRoleEntry`](https://learn.microsoft.com/powershell/module/exchangepowershell/remove-managementroleentry?view=exchange-ps)
+
+## Import
+
+Import using the role name (custom roles only):
+
+{{ tffile .ImportIDConfigFile }}
+
+Or by identity (Terraform 1.12 and later):
+
+{{ tffile .ImportIdentityConfigFile }}
+
+Or with the CLI:
+
+{{ codefile "shell" .ImportFile }}
+
+To import every existing object at once, see [Import an existing organization](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/guides/import_existing).

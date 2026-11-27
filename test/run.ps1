@@ -113,6 +113,7 @@ $Created = [ordered]@{
     "msexchangeserver_management_scope.servers"     = "TF-CI-Scope-Servers"
     "msexchangeserver_management_scope.databases"   = "TF-CI-Scope-Databases"
     "msexchangeserver_role_group.test"              = "TF-CI-RoleGroup"
+    "msexchangeserver_management_role.test"         = "TF-CI-Role"
 }
 # Organization-wide objects imported by main.tf and never destroyed.
 $Keep = @("msexchangeserver_organization_config.this", "msexchangeserver_transport_config.this",
@@ -148,7 +149,7 @@ $ListTypes = @("accepted_domain", "remote_domain", "transport_rule", "owa_mailbo
     "exchange_certificate_services", "transport_service", "frontend_transport_service", "pop_settings", "imap_settings",
     "admin_audit_log_config", "journal_rule", "activesync_organization_settings", "activesync_device_access_rule",
     "authentication_policy", "address_list", "global_address_list", "offline_address_book", "address_book_policy",
-    "management_scope", "role_group")
+    "management_scope", "role_group", "management_role")
 
 function Write-Log([string[]]$Lines) { if ($Lines.Count -gt 0) { Add-Content -Path $Log -Value $Lines -Encoding UTF8 } }
 function Write-Step([string]$Message) { Write-Host ""; Write-Host "==> $Message" -ForegroundColor Yellow; Write-Log "", "==> $Message" }

@@ -495,6 +495,20 @@ resource "msexchangeserver_role_group" "test" {
   description  = local.updated ? "[TF-CI-TEST] updated" : "[TF-CI-TEST] created"
 }
 
+# A custom role derived from a role the CI account has a delegating assignment of
+# (see tools/new_role_group.ps1 -DelegatingRoles). The update phase keeps one more
+# cmdlet and restricts the parameters of another. The description is only written
+# at creation (Exchange has no Set-ManagementRole), so it never changes.
+resource "msexchangeserver_management_role" "test" {
+  name        = "TF-CI-Role"
+  parent      = "Mail Recipients"
+  description = "[TF-CI-TEST] role"
+  cmdlets     = local.updated ? ["Get-Recipient", "Get-User"] : ["Get-Recipient"]
+  cmdlet_parameters = {
+    "Get-Recipient" = local.updated ? ["Identity", "ResultSize"] : ["Identity", "ResultSize", "Anr"]
+  }
+}
+
 # ---------------------------------------------------------------------------
 # Connectors: disabled, with documentation addresses and domains, so that
 # they never send or accept mail.

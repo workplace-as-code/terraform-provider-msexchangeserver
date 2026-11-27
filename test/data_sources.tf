@@ -240,3 +240,27 @@ data "msexchangeserver_role_group" "test" {
 data "msexchangeserver_role_group" "organization_management" {
   name = "Organization Management"
 }
+
+data "msexchangeserver_management_role" "test" {
+  name       = msexchangeserver_management_role.test.name
+  depends_on = [msexchangeserver_management_role.test]
+
+  lifecycle {
+    postcondition {
+      condition     = !self.built_in && self.parent == "Mail Recipients" && contains(self.cmdlets, "Get-Recipient")
+      error_message = "The data source did not read the custom role: its parent or its cmdlets."
+    }
+  }
+}
+
+# A built-in role is read, never managed (and never imported by run.ps1).
+data "msexchangeserver_management_role" "mail_recipients" {
+  name = "Mail Recipients"
+
+  lifecycle {
+    postcondition {
+      condition     = self.built_in && self.parent == "" && contains(self.cmdlets, "Get-Mailbox")
+      error_message = "The data source did not read the built-in role Mail Recipients."
+    }
+  }
+}

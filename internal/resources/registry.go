@@ -33,6 +33,8 @@ func registrations() []registration {
 		// The certificates of the server the provider is connected to.
 		{NewExchangeCertificateResource, listQuery{noun: "ExchangeCertificate"}, false},
 		{NewExchangeCertificateServicesResource, listQuery{noun: "ExchangeCertificate"}, false},
+		// Custom roles only: list.ps1 leaves the built-in roles out.
+		{NewManagementRoleResource, listQuery{noun: "ManagementRole", property: "Name"}, false},
 	}
 	for _, spec := range objectSpecs {
 		regs = append(regs, registration{newObjectResource(spec), spec.listQuery(), spec.edge || spec.edgeOnly})

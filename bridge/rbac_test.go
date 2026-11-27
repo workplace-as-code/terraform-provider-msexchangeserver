@@ -202,3 +202,232 @@ Show "scope" (Test-BridgeBuiltIn "ManagementScope" ([pscustomobject]@{ Name = "P
 		}
 	}
 }
+
+// roleAuth replaces auth.ps1 for the management role scripts: fake role
+// cmdlets keep their state in global variables, so that one driver script can
+// run the bridge script several times in the same process. Remove- cmdlets
+// fail without -Confirm:$false, as an Import-PSSession proxy would prompt.
+const roleAuth = `param([string]$Server = "", [string]$Username = "", [string]$Password = "")
+$BridgeRole = "Mailbox"
+$BridgeNoConfirm = @{ Confirm = $false }
+function global:Start-Sleep { param([int]$Seconds) }
+if (-not (Get-Variable -Scope Global -Name Roles -ErrorAction SilentlyContinue)) {
+    $global:Calls = [System.Collections.Generic.List[string]]::new()
+    $global:Lag = 0
+    $global:Roles = @{
+        "Mail Recipients" = [pscustomobject]@{ Name = "Mail Recipients"; Parent = ""; IsRootRole = $true; Description = "Built in" }
+        "MyName"          = [pscustomobject]@{ Name = "MyName"; Parent = "Contoso\MyBaseOptions"; IsRootRole = $false; Description = "" }
+    }
+    $global:Entries = @{
+        "Mail Recipients" = [ordered]@{
+            "Get-Mailbox" = @("Identity", "ResultSize"); "Get-Recipient" = @("Identity")
+            "Get-User" = @("Identity"); "Set-User" = @("Department", "Identity", "MobilePhone", "Phone")
+        }
+        "MyName" = [ordered]@{ "Get-Mailbox" = @("Identity") }
+    }
+}
+function global:Get-ManagementRole {
+    param($Identity)
+    if (-not $Identity) { return @($global:Roles.Values) }
+    if ($global:Lag -gt 0 -and $global:Roles.ContainsKey($Identity) -and -not $global:Roles[$Identity].IsRootRole) {
+        $global:Lag--
+        throw "The operation couldn't be performed because object '$Identity' couldn't be found on 'DC02.contoso.com'."
+    }
+    if (-not $global:Roles.ContainsKey($Identity)) { throw "The operation couldn't be performed because object '$Identity' couldn't be found on 'DC01.contoso.com'." }
+    # Exchange returns the parent as the role name, or with the organization in front.
+    $r = $global:Roles[$Identity]
+    if ($r.Parent -and $r.Parent -notmatch '\\') { $r = $r.PSObject.Copy(); $r.Parent = "Contoso\$($r.Parent)" }
+    $r
+}
+function global:Get-ManagementRoleEntry {
+    param($Identity)
+    $role = $Identity -replace '\\\*$', ''
+    if (-not $global:Entries.ContainsKey($role)) { throw "The operation couldn't be performed because object '$role' couldn't be found." }
+    foreach ($k in $global:Entries[$role].Keys) {
+        [pscustomobject]@{ Name = $k; Role = $role; Parameters = [string[]]$global:Entries[$role][$k] }
+    }
+}
+function global:New-ManagementRole {
+    param($Name, $Parent, [string[]]$EnabledCmdlets, $Description)
+    $global:Calls.Add("New $Name Parent=$Parent EnabledCmdlets=$($EnabledCmdlets -join ',') Description=$Description")
+    $global:Roles[$Name] = [pscustomobject]@{ Name = $Name; Parent = $Parent; IsRootRole = $false; Description = "$Description" }
+    $global:Entries[$Name] = [ordered]@{}
+    foreach ($c in $EnabledCmdlets) { $global:Entries[$Name][$c] = $global:Entries[$Parent][$c] }
+}
+function global:Remove-ManagementRole {
+    param($Identity, $Confirm)
+    if ($Confirm -ne $false) { throw "Remove-ManagementRole asked for a confirmation" }
+    $global:Calls.Add("RemoveRole $Identity"); $global:Roles.Remove($Identity)
+}
+function global:Add-ManagementRoleEntry {
+    param($Identity)
+    $global:Calls.Add("Add $Identity")
+    $role, $cmdlet = $Identity -split '\\'
+    $global:Entries[$role][$cmdlet] = $global:Entries[$global:Roles[$role].Parent][$cmdlet]
+}
+function global:Remove-ManagementRoleEntry {
+    param($Identity, $Confirm)
+    if ($Confirm -ne $false) { throw "Remove-ManagementRoleEntry asked for a confirmation" }
+    $global:Calls.Add("Remove $Identity")
+    $role, $cmdlet = $Identity -split '\\'
+    $global:Entries[$role].Remove($cmdlet)
+}
+function global:Set-ManagementRoleEntry {
+    param($Identity, [string[]]$Parameters)
+    $global:Calls.Add("SetEntry $Identity $(($Parameters | Sort-Object) -join ',')")
+    $role, $cmdlet = $Identity -split '\\'
+    $global:Entries[$role][$cmdlet] = $Parameters
+}
+`
+
+// roleDriver defines Step, which runs a bridge script and prints its output
+// and the cmdlets it called, then the steps of one test.
+const roleDriver = `$ErrorActionPreference = "Continue"
+. "$PSScriptRoot/auth.ps1"
+function ConvertTo-B64($Object) {
+    [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -Depth 4 -InputObject $Object)))
+}
+function Step($Label, $Script, $Action, $Identity, $Values) {
+    $global:Calls.Clear()
+    $args2 = @{ Action = $Action; Identity = $Identity }
+    if ($null -ne $Values) { $args2["Values"] = ConvertTo-B64 $Values }
+    $out = & "$PSScriptRoot/$Script" @args2 2>&1
+    "${Label}: $out"
+    "$Label calls: $($global:Calls -join '; ')"
+}
+function Info($Label, $Name) {
+    $global:Calls.Clear()
+    $out = & "$PSScriptRoot/management_role_info.ps1" -Name $Name 2>&1
+    "${Label}: [$out]"
+}
+`
+
+// runRoleScripts runs the steps of body against management_role.ps1 and
+// management_role_info.ps1 with the fake role cmdlets, and returns what they
+// printed.
+func runRoleScripts(t *testing.T, body string) string {
+	t.Helper()
+	pwsh, err := exec.LookPath("pwsh")
+	if err != nil {
+		t.Skip("pwsh not installed")
+	}
+	dir := t.TempDir()
+	for _, name := range []string{"management_role.ps1", "management_role_info.ps1", "list.ps1", "common.ps1"} {
+		data, err := os.ReadFile(filepath.Join("scripts", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, content := range map[string]string{"auth.ps1": roleAuth, "driver.ps1": roleDriver + body} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := exec.Command(pwsh, "-NoProfile", "-NonInteractive", "-File", filepath.Join(dir, "driver.ps1")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	return string(out)
+}
+
+func expectLines(t *testing.T, out string, wants ...string) {
+	t.Helper()
+	for _, want := range wants {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}
+
+// The role entries match the configuration with the fewest calls, the case of
+// a cmdlet never causes a change, a parameter or a cmdlet the parent does not
+// have is refused before the role is created, and the parent comes back as a
+// role name whatever Exchange puts in front of it.
+func TestManagementRoleScript(t *testing.T) {
+	out := runRoleScripts(t, `
+Step "create" management_role.ps1 Create TF-CI-Role @{ Parent = "Mail Recipients"; Description = "d"; Cmdlets = @("Get-Mailbox", "Set-User")
+    CmdletParameters = @{ "Set-User" = @("Identity", "Phone") } }
+Step "update" management_role.ps1 Update TF-CI-Role @{ Parent = "Mail Recipients"; Cmdlets = @("get-mailbox", "Get-User"); CmdletParameters = @{} }
+Step "restrict" management_role.ps1 Update TF-CI-Role @{ Parent = "Mail Recipients"; Cmdlets = @("Get-Mailbox", "Get-User", "Set-User")
+    CmdletParameters = @{ "Set-User" = @("Identity", "Phone") } }
+Step "unrestrict" management_role.ps1 Update TF-CI-Role @{ Parent = "Mail Recipients"; Cmdlets = @("Get-Mailbox", "Get-User", "Set-User"); CmdletParameters = @{} }
+Step "delete" management_role.ps1 Delete TF-CI-Role $null
+Step "notinparent" management_role.ps1 Create TF-CI-Role2 @{ Parent = "Mail Recipients"; Cmdlets = @("New-Mailbox"); CmdletParameters = @{} }
+Step "badparam" management_role.ps1 Create TF-CI-Role2 @{ Parent = "Mail Recipients"; Cmdlets = @("Set-User"); CmdletParameters = @{ "Set-User" = @("Identity", "Bogus") } }
+Step "gone" management_role.ps1 Delete TF-CI-Role2 $null
+`)
+	expectLines(t, out,
+		"create calls: New TF-CI-Role Parent=Mail Recipients EnabledCmdlets=Get-Mailbox,Set-User Description=d; "+
+			`SetEntry TF-CI-Role\Set-User Identity,Phone`,
+		`"Cmdlets":["Get-Mailbox","Set-User"]`,
+		`"Parent":"Mail Recipients"`,
+		`"CmdletParameters":{"Set-User":["Identity","Phone"]}`,
+		`update calls: Add TF-CI-Role\Get-User; Remove TF-CI-Role\Set-User`,
+		`"Cmdlets":["Get-Mailbox","Get-User"]`,
+		`restrict calls: Add TF-CI-Role\Set-User; SetEntry TF-CI-Role\Set-User Identity,Phone`,
+		`unrestrict calls: SetEntry TF-CI-Role\Set-User Department,Identity,MobilePhone,Phone`,
+		"delete calls: RemoveRole TF-CI-Role",
+		"New-Mailbox is not in the parent role Mail Recipients",
+		"notinparent calls: \n",
+		"Set-User in the parent role has no parameter Bogus",
+		"badparam calls: \n",
+		"gone: {}",
+		"gone calls: \n",
+	)
+}
+
+// A role that a second domain controller does not know yet is waited for: the
+// entries are read once the role is readable.
+func TestManagementRoleCreateWaitsForReplication(t *testing.T) {
+	out := runRoleScripts(t, `
+$global:Lag = 2
+Step "create" management_role.ps1 Create TF-CI-Role @{ Parent = "Mail Recipients"; Cmdlets = @("Get-Mailbox"); CmdletParameters = @{} }
+`)
+	expectLines(t, out, `"Name":"TF-CI-Role"`, `"Cmdlets":["Get-Mailbox"]`)
+	if strings.Contains(out, "create: ") && strings.Contains(out, "failed") {
+		t.Errorf("creation failed on a lagging domain controller:\n%s", out)
+	}
+}
+
+// A built-in role is read by the data source, never managed: import (Get) of a
+// root role fails with a message that names the data source, and a derived
+// built-in role such as MyName can be neither changed nor removed.
+func TestManagementRoleRefusesRootRole(t *testing.T) {
+	out := runRoleScripts(t, `
+Step "root" management_role.ps1 Get "Mail Recipients" $null
+Step "derived" management_role.ps1 Get MyName $null
+Step "update-root" management_role.ps1 Update "Mail Recipients" @{ Parent = "Mail Recipients"; Cmdlets = @("Get-Mailbox"); CmdletParameters = @{} }
+Step "delete-root" management_role.ps1 Delete "Mail Recipients" $null
+Step "delete-derived" management_role.ps1 Delete MyName $null
+Step "missing" management_role.ps1 Get Nope $null
+Info "info-root" "Mail Recipients"
+Info "info-derived" MyName
+Info "info-missing" Nope
+`)
+	expectLines(t, out,
+		"ManagementRole Get failed: Mail Recipients is a built-in role: only custom roles can be managed; "+
+			"read it with the msexchangeserver_management_role data source.",
+		"ManagementRole Get failed: MyName is a built-in role",
+		"ManagementRole Update failed: Mail Recipients is a built-in role",
+		"ManagementRole Delete failed: MyName is a built-in role",
+		"update-root calls: \n", "delete-root calls: \n", "delete-derived calls: \n",
+		"ManagementRole Delete failed: Mail Recipients is a built-in role",
+		"missing: \n",
+		`info-root: [{"Name":"Mail Recipients","Description":"Built in","Parent":"","BuiltIn":true,"Cmdlets":["Get-Mailbox","Get-Recipient","Get-User","Set-User"]}]`,
+		`info-derived: [{"Name":"MyName","Description":"","Parent":"MyBaseOptions","BuiltIn":true,"Cmdlets":["Get-Mailbox"]}]`,
+		"info-missing: []",
+	)
+}
+
+// terraform query lists the custom roles only: root roles and the derived
+// built-in ones are read with the data source.
+func TestListSkipsBuiltInRoles(t *testing.T) {
+	out := runRoleScripts(t, `
+$global:Roles["TF-CI-Role"] = [pscustomobject]@{ Name = "TF-CI-Role"; Parent = "Mail Recipients"; IsRootRole = $false; Description = "" }
+"list: " + (& "$PSScriptRoot/list.ps1" -Noun ManagementRole -Property Name 2>&1)
+`)
+	expectLines(t, out, `list: ["TF-CI-Role"]`)
+}

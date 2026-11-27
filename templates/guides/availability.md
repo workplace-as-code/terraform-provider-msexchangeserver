@@ -51,6 +51,7 @@ Mailbox servers only: Edge Transport servers have no role-based access control.
 | Resource | Notes |
 |---|---|
 | [`msexchangeserver_management_scope`](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/resources/management_scope) | One kind of filter per scope: recipients, servers or databases |
+| [`msexchangeserver_management_role`](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/resources/management_role) | Custom roles derived from a role; built-in roles can be read with the data source, not managed |
 | [`msexchangeserver_role_group`](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/resources/role_group) | Members and managers are not managed; built-in role groups can be read, not changed |
 
 ## Servers
