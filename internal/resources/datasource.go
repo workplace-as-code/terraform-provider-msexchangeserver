@@ -27,6 +27,7 @@ import (
 // source in internal/datasources.
 var dataSourceResources = []dataSourceResource{
 	{NewEmailAddressPolicyResource, "name"},
+	{NewManagementRoleAssignmentResource, "name"},
 	{NewMobileDeviceMailboxPolicyResource, "name"},
 	{NewOwaMailboxPolicyResource, "name"},
 	{NewRemoteDomainResource, "name"},

@@ -25,6 +25,11 @@ variable "test_domain" {
   type        = string
 }
 
+variable "builtin_assignment" {
+  description = "Name of a regular role assignment of the Organization Management role group, read by a data source. Set by run.ps1."
+  type        = string
+}
+
 variable "test_database" {
   description = "A mailbox database of the tested server, adopted by the test. Set by run.ps1."
   type        = string
@@ -507,6 +512,53 @@ resource "msexchangeserver_management_role" "test" {
   cmdlet_parameters = {
     "Get-Recipient" = local.updated ? ["Identity", "ResultSize"] : ["Identity", "ResultSize", "Anr"]
   }
+}
+
+# Two exclusive scopes, whose filters match nothing in the organization: an
+# exclusive scope is attached to the assignments below, and must never lock the
+# CI account or the administrators out of a real recipient or server.
+resource "msexchangeserver_management_scope" "recipients_exclusive" {
+  name                         = "TF-CI-Scope-RecipientsExclusive"
+  recipient_restriction_filter = "CustomAttribute14 -eq 'TF-CI'"
+  exclusive                    = true
+}
+
+resource "msexchangeserver_management_scope" "servers_exclusive" {
+  name                      = "TF-CI-Scope-ServersExclusive"
+  server_restriction_filter = "Name -like 'TF-CI-Exclusive*'"
+  exclusive                 = true
+}
+
+# Role assignments of the test role group. The update phase swaps the kind of
+# scope of each one, which changes both attributes in place, and disables the
+# first one. The roles are the ones the CI account has a delegating assignment
+# of (tools/new_role_group.ps1 -DelegatingRoles) or made itself.
+resource "msexchangeserver_management_role_assignment" "recipients" {
+  name       = "TF-CI-Assign-Recipients"
+  role       = msexchangeserver_management_role.test.name
+  role_group = msexchangeserver_role_group.test.name
+
+  custom_recipient_write_scope        = local.updated ? null : msexchangeserver_management_scope.recipients.name
+  recipient_organizational_unit_scope = local.updated ? "${var.test_domain}/Users" : null
+  enabled                             = local.updated ? false : true
+}
+
+resource "msexchangeserver_management_role_assignment" "config" {
+  name       = "TF-CI-Assign-Config"
+  role       = "Databases"
+  role_group = msexchangeserver_role_group.test.name
+
+  custom_config_write_scope    = local.updated ? null : msexchangeserver_management_scope.servers.name
+  exclusive_config_write_scope = local.updated ? msexchangeserver_management_scope.servers_exclusive.name : null
+}
+
+resource "msexchangeserver_management_role_assignment" "exclusive" {
+  name       = "TF-CI-Assign-Exclusive"
+  role       = "Mail Recipients"
+  role_group = msexchangeserver_role_group.test.name
+
+  exclusive_recipient_write_scope = local.updated ? null : msexchangeserver_management_scope.recipients_exclusive.name
+  recipient_relative_write_scope  = local.updated ? "Organization" : null
 }
 
 # ---------------------------------------------------------------------------

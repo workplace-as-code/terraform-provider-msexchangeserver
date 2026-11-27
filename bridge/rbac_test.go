@@ -431,3 +431,238 @@ $global:Roles["TF-CI-Role"] = [pscustomobject]@{ Name = "TF-CI-Role"; Parent = "
 `)
 	expectLines(t, out, `list: ["TF-CI-Role"]`)
 }
+
+// assignmentAuth replaces auth.ps1 for management_role_assignment.ps1: fake
+// cmdlets keep the assignments in global variables. They follow what the lab
+// showed (Task 0): the scope kind is read back in RecipientWriteScope and
+// ConfigWriteScope, the scope itself in CustomRecipientWriteScope and
+// CustomConfigWriteScope, and a Set- of one kind replaces the other. That an
+// exclusive scope reads back the same way is an assumption until the lab run.
+const assignmentAuth = `param([string]$Server = "", [string]$Username = "", [string]$Password = "")
+$BridgeRole = "Mailbox"
+$BridgeNoConfirm = @{ Confirm = $false }
+function global:Start-Sleep { param([int]$Seconds) }
+if (-not (Get-Variable -Scope Global -Name Assignments -ErrorAction SilentlyContinue)) {
+    $global:Calls = [System.Collections.Generic.List[string]]::new()
+    $global:Lag = 0
+    function global:New-StubAssignment($Name, $Role, $Group, $Type, $Delegation) {
+        [pscustomobject]@{ Name = $Name; Role = $Role; RoleAssigneeName = $Group; RoleAssigneeType = $Type
+            RoleAssignmentDelegationType = $Delegation; CustomRecipientWriteScope = ""; CustomConfigWriteScope = ""
+            RecipientWriteScope = "Organization"; ConfigWriteScope = "None"; Enabled = $true }
+    }
+    $global:Assignments = [ordered]@{}
+    foreach ($a in @(
+        (New-StubAssignment "Mail Recipients-Organization Management" "Mail Recipients" "Organization Management" "RoleGroup" "Regular"),
+        (New-StubAssignment "Mail Recipients-Paris Helpdesk" "Mail Recipients" "Paris Helpdesk" "RoleGroup" "Regular"),
+        (New-StubAssignment "Mail Recipients-Paris Helpdesk-Delegating" "Mail Recipients" "Paris Helpdesk" "RoleGroup" "DelegatingOrgWide"),
+        (New-StubAssignment "MyBaseOptions-Default Role Assignment Policy" "MyBaseOptions" "Default Role Assignment Policy" "RoleAssignmentPolicy" "Regular"))) {
+        $global:Assignments[$a.Name] = $a
+    }
+}
+$global:Groups = @("Organization Management", "Paris Helpdesk")
+$global:Roles = @("Mail Recipients", "Databases", "TF-CI-Role")
+$global:Scopes = @("Paris recipients", "Paris exclusive", "Paris servers", "Paris databases")
+function global:Get-RoleGroup { param([string]$Identity)
+    if ($global:Lag -gt 0 -and $Identity -eq "Lagging Group") { $global:Lag--; throw "The operation couldn't be performed because object '$Identity' couldn't be found on 'DC02.contoso.com'." }
+    if ($Identity -eq "Lagging Group") { return [pscustomobject]@{ Name = $Identity } }
+    if ($global:Groups -notcontains $Identity) { throw "The operation couldn't be performed because object '$Identity' couldn't be found on 'DC01.contoso.com'." }
+    [pscustomobject]@{ Name = $Identity }
+}
+function global:Get-ManagementRole { param([string]$Identity)
+    if ($global:Roles -notcontains $Identity) { throw "The operation couldn't be performed because object '$Identity' couldn't be found." }
+    [pscustomobject]@{ Name = $Identity }
+}
+function global:Get-ManagementScope { param([string]$Identity)
+    if ($global:Scopes -notcontains $Identity) { throw "The operation couldn't be performed because object '$Identity' couldn't be found." }
+    [pscustomobject]@{ Name = $Identity }
+}
+function global:Get-ManagementRoleAssignment { param([string]$Identity, $ResultSize)
+    if (-not $Identity) { return @($global:Assignments.Values) }
+    if (-not $global:Assignments.Contains($Identity)) { throw "The operation couldn't be performed because object '$Identity' couldn't be found on 'DC01.contoso.com'." }
+    $global:Assignments[$Identity]
+}
+function global:Set-StubScopes($A, $Bound) {
+    foreach ($k in @("CustomRecipientWriteScope", "ExclusiveRecipientWriteScope", "RecipientOrganizationalUnitScope")) {
+        if (-not $Bound.ContainsKey($k)) { continue }
+        $kinds = @{ CustomRecipientWriteScope = "CustomRecipientScope"; ExclusiveRecipientWriteScope = "ExclusiveRecipientScope"; RecipientOrganizationalUnitScope = "OU" }
+        $A.RecipientWriteScope = $kinds[$k]; $A.CustomRecipientWriteScope = [string]$Bound[$k]
+    }
+    if ($Bound.ContainsKey("RecipientRelativeWriteScope")) { $A.RecipientWriteScope = [string]$Bound["RecipientRelativeWriteScope"]; $A.CustomRecipientWriteScope = "" }
+    foreach ($k in @("CustomConfigWriteScope", "ExclusiveConfigWriteScope")) {
+        if (-not $Bound.ContainsKey($k)) { continue }
+        if ($null -eq $Bound[$k]) { $A.ConfigWriteScope = "None"; $A.CustomConfigWriteScope = ""; continue }
+        $A.ConfigWriteScope = if ($k -eq "CustomConfigWriteScope") { "CustomConfigScope" } else { "ExclusiveConfigScope" }
+        $A.CustomConfigWriteScope = [string]$Bound[$k]
+    }
+}
+function global:Format-StubCall($Verb, $Bound) {
+    $parts = foreach ($k in ($Bound.Keys | Sort-Object)) {
+        if ($k -in "Identity", "Confirm") { continue }
+        "$k=" + $(if ($null -eq $Bound[$k]) { "<null>" } else { [string]$Bound[$k] })
+    }
+    $global:Calls.Add("$Verb " + ($parts -join " "))
+}
+function global:New-ManagementRoleAssignment { param($Role, $SecurityGroup, $Name, $CustomRecipientWriteScope, $ExclusiveRecipientWriteScope,
+        $RecipientOrganizationalUnitScope, $RecipientRelativeWriteScope, $CustomConfigWriteScope, $ExclusiveConfigWriteScope)
+    Format-StubCall "New" $PSBoundParameters
+    $n = if ($Name) { $Name } else { "$Role-$SecurityGroup" }
+    $a = New-StubAssignment $n $Role $SecurityGroup "RoleGroup" "Regular"
+    Set-StubScopes $a $PSBoundParameters
+    $global:Assignments[$n] = $a
+    $a
+}
+function global:Set-ManagementRoleAssignment { param($Identity, $Enabled, $CustomRecipientWriteScope, $ExclusiveRecipientWriteScope,
+        $RecipientOrganizationalUnitScope, $RecipientRelativeWriteScope, $CustomConfigWriteScope, $ExclusiveConfigWriteScope)
+    Format-StubCall "Set" $PSBoundParameters
+    $a = $global:Assignments[$Identity]
+    if ($PSBoundParameters.ContainsKey("Enabled")) { $a.Enabled = [bool]$Enabled }
+    Set-StubScopes $a $PSBoundParameters
+}
+function global:Remove-ManagementRoleAssignment { param($Identity, $Confirm)
+    if ($Confirm -ne $false) { throw "Remove-ManagementRoleAssignment asked for a confirmation" }
+    $global:Calls.Add("Remove $Identity")
+    $global:Assignments.Remove($Identity)
+}
+`
+
+// runAssignmentScripts runs the steps of body against
+// management_role_assignment.ps1 and list.ps1 with the fake cmdlets.
+func runAssignmentScripts(t *testing.T, body string) string {
+	t.Helper()
+	pwsh, err := exec.LookPath("pwsh")
+	if err != nil {
+		t.Skip("pwsh not installed")
+	}
+	dir := t.TempDir()
+	for _, name := range []string{"management_role_assignment.ps1", "list.ps1", "common.ps1"} {
+		data, err := os.ReadFile(filepath.Join("scripts", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, content := range map[string]string{"auth.ps1": assignmentAuth, "driver.ps1": roleDriver + body} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := exec.Command(pwsh, "-NoProfile", "-NonInteractive", "-File", filepath.Join(dir, "driver.ps1")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	return string(out)
+}
+
+// A destroy must never remove a role from a built-in role group: the script
+// refuses before Remove-ManagementRoleAssignment, whatever the state says. The
+// same goes for an update, for a delegating assignment and for an assignment of
+// a policy. A custom group's assignment is removed, a missing one is not an
+// error.
+func TestAssignmentDeleteRefusesBuiltInGroup(t *testing.T) {
+	out := runAssignmentScripts(t, `
+Step "builtin" management_role_assignment.ps1 Delete "Mail Recipients-Organization Management" $null
+Step "update-builtin" management_role_assignment.ps1 Update "Mail Recipients-Organization Management" @{ Role = "Mail Recipients"; RoleGroup = "Organization Management"; Enabled = $false }
+Step "delegating" management_role_assignment.ps1 Delete "Mail Recipients-Paris Helpdesk-Delegating" $null
+Step "policy" management_role_assignment.ps1 Delete "MyBaseOptions-Default Role Assignment Policy" $null
+Step "custom" management_role_assignment.ps1 Delete "Mail Recipients-Paris Helpdesk" $null
+Step "gone" management_role_assignment.ps1 Delete "Nope" $null
+`)
+	expectLines(t, out,
+		"ManagementRoleAssignment Delete failed: Mail Recipients-Organization Management belongs to the built-in role group "+
+			"Organization Management: it can be read, not changed.",
+		"builtin calls: \n",
+		"ManagementRoleAssignment Update failed: Mail Recipients-Organization Management belongs to the built-in role group",
+		"update-builtin calls: \n",
+		"ManagementRoleAssignment Delete failed: Mail Recipients-Paris Helpdesk-Delegating is not a regular assignment",
+		"delegating calls: \n",
+		"ManagementRoleAssignment Delete failed: MyBaseOptions-Default Role Assignment Policy is not a regular assignment",
+		"policy calls: \n",
+		"custom: {}", "custom calls: Remove Mail Recipients-Paris Helpdesk\n",
+		"gone: {}", "gone calls: \n",
+	)
+}
+
+// A role goes to a role group that exists and is not built in: Exchange would
+// accept a user or a security group for -SecurityGroup, so the script checks
+// with Get-RoleGroup before New-ManagementRoleAssignment.
+func TestAssignmentCreateRefusesNonRoleGroup(t *testing.T) {
+	out := runAssignmentScripts(t, `
+Step "notgroup" management_role_assignment.ps1 Create "" @{ Role = "Mail Recipients"; RoleGroup = "Domain Admins" }
+Step "builtin" management_role_assignment.ps1 Create "" @{ Role = "Mail Recipients"; RoleGroup = "Organization Management" }
+`)
+	expectLines(t, out,
+		"ManagementRoleAssignment Create failed: 'Domain Admins' is not a role group: roles are assigned to role groups only.",
+		"notgroup calls: \n",
+		"ManagementRoleAssignment Create failed: 'Organization Management' is a built-in role group: "+
+			"roles are assigned to custom role groups only.",
+		"builtin calls: \n",
+	)
+}
+
+// The script sends the configured scopes only, names the assignment when asked,
+// reads back each scope in its own field, and on update changes what differs:
+// a swap of scope kind is one Set-, removing every recipient scope gives back
+// the Organization scope, removing the configuration scope sends $null.
+func TestAssignmentScript(t *testing.T) {
+	out := runAssignmentScripts(t, `
+Step "create" management_role_assignment.ps1 Create "" @{ Role = "Databases"; RoleGroup = "Paris Helpdesk"; CustomRecipientWriteScope = "Paris recipients"
+    CustomConfigWriteScope = "Paris servers"; ExclusiveRecipientWriteScope = ""; Enabled = $true }
+Step "same" management_role_assignment.ps1 Update "Databases-Paris Helpdesk" @{ Role = "Databases"; RoleGroup = "Paris Helpdesk"; CustomRecipientWriteScope = "paris recipients"
+    CustomConfigWriteScope = "Paris servers"; Enabled = $true }
+Step "swap" management_role_assignment.ps1 Update "Databases-Paris Helpdesk" @{ Role = "Databases"; RoleGroup = "Paris Helpdesk"; ExclusiveRecipientWriteScope = "Paris exclusive"
+    ExclusiveConfigWriteScope = "Paris databases"; Enabled = $false }
+Step "ou" management_role_assignment.ps1 Update "Databases-Paris Helpdesk" @{ Role = "Databases"; RoleGroup = "Paris Helpdesk"; RecipientOrganizationalUnitScope = "contoso.com/Paris"
+    ExclusiveConfigWriteScope = "Paris databases"; Enabled = $false }
+Step "none" management_role_assignment.ps1 Update "Databases-Paris Helpdesk" @{ Role = "Databases"; RoleGroup = "Paris Helpdesk"; Enabled = $true }
+Step "relative" management_role_assignment.ps1 Update "Databases-Paris Helpdesk" @{ Role = "Databases"; RoleGroup = "Paris Helpdesk"; RecipientRelativeWriteScope = "Self"
+    Enabled = $true }
+Step "named" management_role_assignment.ps1 Create "" @{ Role = "Mail Recipients"; RoleGroup = "Paris Helpdesk"; Name = "Paris phones"; Enabled = $false }
+Step "get" management_role_assignment.ps1 Get "Databases-Paris Helpdesk" $null
+Step "missing" management_role_assignment.ps1 Get "Nope" $null
+`)
+	expectLines(t, out,
+		"create calls: New CustomConfigWriteScope=Paris servers CustomRecipientWriteScope=Paris recipients Role=Databases SecurityGroup=Paris Helpdesk\n",
+		`"RoleGroup":"Paris Helpdesk"`, `"CustomRecipientWriteScope":"Paris recipients"`, `"CustomConfigWriteScope":"Paris servers"`,
+		`"RecipientRelativeWriteScope":"CustomRecipientScope"`,
+		"same calls: \n",
+		"swap calls: Set Enabled=False ExclusiveConfigWriteScope=Paris databases ExclusiveRecipientWriteScope=Paris exclusive\n",
+		`"ExclusiveRecipientWriteScope":"Paris exclusive"`, `"ExclusiveConfigWriteScope":"Paris databases"`,
+		"ou calls: Set RecipientOrganizationalUnitScope=contoso.com/Paris\n",
+		"none calls: Set Enabled=True ExclusiveConfigWriteScope=<null> RecipientRelativeWriteScope=Organization\n",
+		"relative calls: Set RecipientRelativeWriteScope=Self\n",
+		"named calls: New Name=Paris phones Role=Mail Recipients SecurityGroup=Paris Helpdesk; Set Enabled=False\n",
+		`"Name":"Paris phones"`, `"Enabled":false`,
+		"missing: \n",
+	)
+}
+
+// A role group created in the same run may not be on the domain controller
+// Exchange reads from yet: the script waits for it.
+func TestAssignmentCreateWaitsForTheRoleGroup(t *testing.T) {
+	out := runAssignmentScripts(t, `
+$global:Lag = 2
+Step "create" management_role_assignment.ps1 Create "" @{ Role = "Mail Recipients"; RoleGroup = "Lagging Group" }
+`)
+	expectLines(t, out, "create calls: New Role=Mail Recipients SecurityGroup=Lagging Group\n", `"Name":"Mail Recipients-Lagging Group"`)
+}
+
+// Any assignment can be read (data source, import): the role group is empty
+// for an assignment that does not go to a role group.
+func TestAssignmentGetReadsAnyAssignment(t *testing.T) {
+	out := runAssignmentScripts(t, `
+Step "builtin" management_role_assignment.ps1 Get "Mail Recipients-Organization Management" $null
+Step "policy" management_role_assignment.ps1 Get "MyBaseOptions-Default Role Assignment Policy" $null
+`)
+	expectLines(t, out, `"RoleGroup":"Organization Management"`, `"Role":"MyBaseOptions","RoleGroup":""`)
+}
+
+// terraform query lists the regular assignments of custom role groups: the
+// built-in ones are read with the data source.
+func TestListSkipsBuiltInAssignments(t *testing.T) {
+	out := runAssignmentScripts(t, `
+"list: " + (& "$PSScriptRoot/list.ps1" -Noun ManagementRoleAssignment -Property Name 2>&1)
+`)
+	expectLines(t, out, `list: ["Mail Recipients-Paris Helpdesk"]`)
+}

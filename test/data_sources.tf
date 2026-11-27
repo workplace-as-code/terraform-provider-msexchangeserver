@@ -264,3 +264,27 @@ data "msexchangeserver_management_role" "mail_recipients" {
     }
   }
 }
+
+data "msexchangeserver_management_role_assignment" "test" {
+  name       = msexchangeserver_management_role_assignment.recipients.name
+  depends_on = [msexchangeserver_management_role_assignment.recipients]
+
+  lifecycle {
+    postcondition {
+      condition     = self.role == "TF-CI-Role" && self.role_group == "TF-CI-RoleGroup"
+      error_message = "The data source did not read the test assignment: its role or its role group."
+    }
+  }
+}
+
+# An assignment of a built-in role group is read, never managed (and never imported by run.ps1).
+data "msexchangeserver_management_role_assignment" "organization_management" {
+  name = var.builtin_assignment
+
+  lifecycle {
+    postcondition {
+      condition     = self.role_group == "Organization Management"
+      error_message = "The data source did not read the assignment of Organization Management."
+    }
+  }
+}

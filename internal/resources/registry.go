@@ -35,6 +35,8 @@ func registrations() []registration {
 		{NewExchangeCertificateServicesResource, listQuery{noun: "ExchangeCertificate"}, false},
 		// Custom roles only: list.ps1 leaves the built-in roles out.
 		{NewManagementRoleResource, listQuery{noun: "ManagementRole", property: "Name"}, false},
+		// Regular assignments of custom role groups only.
+		{NewManagementRoleAssignmentResource, listQuery{noun: "ManagementRoleAssignment", property: "Name"}, false},
 	}
 	for _, spec := range objectSpecs {
 		regs = append(regs, registration{newObjectResource(spec), spec.listQuery(), spec.edge || spec.edgeOnly})

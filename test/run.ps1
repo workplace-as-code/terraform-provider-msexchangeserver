@@ -114,6 +114,11 @@ $Created = [ordered]@{
     "msexchangeserver_management_scope.databases"   = "TF-CI-Scope-Databases"
     "msexchangeserver_role_group.test"              = "TF-CI-RoleGroup"
     "msexchangeserver_management_role.test"         = "TF-CI-Role"
+    "msexchangeserver_management_scope.recipients_exclusive" = "TF-CI-Scope-RecipientsExclusive"
+    "msexchangeserver_management_scope.servers_exclusive"    = "TF-CI-Scope-ServersExclusive"
+    "msexchangeserver_management_role_assignment.recipients" = "TF-CI-Assign-Recipients"
+    "msexchangeserver_management_role_assignment.config"     = "TF-CI-Assign-Config"
+    "msexchangeserver_management_role_assignment.exclusive"  = "TF-CI-Assign-Exclusive"
 }
 # Organization-wide objects imported by main.tf and never destroyed.
 $Keep = @("msexchangeserver_organization_config.this", "msexchangeserver_transport_config.this",
@@ -149,7 +154,7 @@ $ListTypes = @("accepted_domain", "remote_domain", "transport_rule", "owa_mailbo
     "exchange_certificate_services", "transport_service", "frontend_transport_service", "pop_settings", "imap_settings",
     "admin_audit_log_config", "journal_rule", "activesync_organization_settings", "activesync_device_access_rule",
     "authentication_policy", "address_list", "global_address_list", "offline_address_book", "address_book_policy",
-    "management_scope", "role_group", "management_role")
+    "management_scope", "role_group", "management_role", "management_role_assignment")
 
 function Write-Log([string[]]$Lines) { if ($Lines.Count -gt 0) { Add-Content -Path $Log -Value $Lines -Encoding UTF8 } }
 function Write-Step([string]$Message) { Write-Host ""; Write-Host "==> $Message" -ForegroundColor Yellow; Write-Log "", "==> $Message" }
@@ -342,6 +347,9 @@ try {
         $certificates = @(Invoke-Command -Session $session -ScriptBlock { Get-ExchangeCertificate | Select-Object Thumbprint, Services, Subject, IsSelfSigned })
         $transport = @(Invoke-Command -Session $session -ScriptBlock { Get-TransportService | Select-Object Name, InternalTransportCertificateThumbprint })
         $oabs = @(Invoke-Command -Session $session -ScriptBlock { Get-OfflineAddressBook | Select-Object Name, IsDefault })
+        # An assignment of a built-in role group, read by a data source.
+        $orgAssignments = @(Invoke-Command -Session $session -ScriptBlock { Get-ManagementRoleAssignment -RoleAssignee "Organization Management" } |
+            Select-Object Name, RoleAssignmentDelegationType)
         # Only to show the version: the provider's role group has no Get-ExchangeServer.
         $servers = @(try { Invoke-Command -Session $session -ScriptBlock { Get-ExchangeServer } -ErrorAction Stop } catch { })
         # The cmdlets the account can run, for the preflight below.
@@ -397,6 +405,9 @@ try {
     $originalOab = @($oabs | Where-Object { "$($_.IsDefault)" -eq "True" -and "$($_.Name)" -ne "TF-CI-OAB" }) | Select-Object -First 1
     if ($null -eq $originalOab) { Stop-Test "No default offline address book found besides TF-CI-OAB: make the original one the default first" }
     Write-Pass "Default offline address book: $($originalOab.Name)"
+    $builtinAssignment = @($orgAssignments | Where-Object { "$($_.RoleAssignmentDelegationType)" -eq "Regular" }) | Select-Object -First 1
+    if ($null -eq $builtinAssignment) { Stop-Test "No regular role assignment of Organization Management found" }
+    Write-Pass "Role assignment of Organization Management read by a data source: $($builtinAssignment.Name)"
     # The HTTPS certificate of the server, which the update phase replaces with
     # the test one: the Exchange servers' self-signed certificate is enabled for
     # IIS too, for the back-end site, so prefer one issued by a CA.
@@ -451,6 +462,7 @@ try {
     $env:TF_VAR_original_iis_certificate = "$($originalIis.Thumbprint)"
     $env:TF_VAR_original_smtp_certificate = $originalSmtp
     $env:TF_VAR_original_default_oab = "$($originalOab.Name)"
+    $env:TF_VAR_builtin_assignment = "$($builtinAssignment.Name)"
     if ($OneShot) { $env:EXCHANGE_BRIDGE_MODE = "oneshot" } else { Remove-Item Env:EXCHANGE_BRIDGE_MODE -ErrorAction SilentlyContinue }
     if ($DebugLog) { $env:TF_LOG = "DEBUG"; $env:TF_LOG_PATH = Join-Path $PSScriptRoot "terraform-debug-$stamp.log" }
     Write-Pass "Development override for the provider: $tfrc"
@@ -568,7 +580,8 @@ try {
     # An imported filter holds Exchange's text, with parentheses: the first apply
     # writes the same filter in the configured form.
     $filters = @("address_list.test", "address_list.child", "address_list.rooms", "global_address_list.test",
-        "management_scope.recipients", "management_scope.servers", "management_scope.databases") |
+        "management_scope.recipients", "management_scope.servers", "management_scope.databases",
+        "management_scope.recipients_exclusive", "management_scope.servers_exclusive") |
         ForEach-Object { "-target=msexchangeserver_$_" }
     Assert-Tf (Invoke-Tf apply -auto-approve -no-color -var phase=update @filters) "Recording the filters after import"
     Assert-NoChanges "Drift check after import" @("-var", "phase=update")
