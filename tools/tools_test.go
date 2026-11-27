@@ -19,6 +19,9 @@ var (
 	cmdletRe   = regexp.MustCompile(`\b(?:Get|Set|New|Remove|Enable|Disable|Import)-[A-Z][A-Za-z]+`)
 	functionRe = regexp.MustCompile(`(?m)^\s*function\s+([A-Za-z]+-[A-Za-z]+)`)
 	listRe     = regexp.MustCompile(`(?s)\$ProviderCmdlets = @\((.*?)\n\)`)
+	// rbacListRe matches the cmdlets of the Exchange RBAC resources, which the
+	// role group only gets with -IncludeRoleManagement.
+	rbacListRe = regexp.MustCompile(`(?s)\$RoleManagementCmdlets = @\((.*?)\n\)`)
 	rolesRe    = regexp.MustCompile(`(?s)\$ProviderRoles = @\((.*?)\n\)`)
 	// customRoleRe matches one entry of $CustomRoles: name, parent, cmdlets.
 	customRoleRe = regexp.MustCompile(`(?s)@\{ Name = "([^"]+)"; Parent = "([^"]+)"; Cmdlets = @\((.*?)\) \}`)
@@ -169,12 +172,51 @@ func quotedList(t *testing.T, re *regexp.Regexp, name string) []string {
 	return out
 }
 
+// scriptCmdlets returns the cmdlets of both lists of the role group script,
+// sorted: $ProviderCmdlets and $RoleManagementCmdlets.
+func scriptCmdlets(t *testing.T) []string {
+	t.Helper()
+	listed := append(quotedList(t, listRe, "$ProviderCmdlets"), quotedList(t, rbacListRe, "$RoleManagementCmdlets")...)
+	sort.Strings(listed)
+	return listed
+}
+
+// Every cmdlet the bridge runs is in $ProviderCmdlets, or in
+// $RoleManagementCmdlets when it belongs to the Exchange RBAC resources. The
+// second list may hold cmdlets the bridge does not run yet: the rights of a
+// release are granted before its resources are written.
 func TestRoleGroupScriptListsEveryBridgeCmdlet(t *testing.T) {
+	rbac := map[string]bool{}
+	for _, c := range quotedList(t, rbacListRe, "$RoleManagementCmdlets") {
+		rbac[c] = true
+	}
 	listed := quotedList(t, listRe, "$ProviderCmdlets")
 	sort.Strings(listed)
-	want := bridgeCmdlets(t)
+	var want []string
+	for _, c := range bridgeCmdlets(t) {
+		if !rbac[c] {
+			want = append(want, c)
+		}
+	}
 	if strings.Join(listed, ",") != strings.Join(want, ",") {
-		t.Errorf("$ProviderCmdlets in %s is out of date.\nlisted: %v\nbridge: %v", roleGroupScript, listed, want)
+		t.Errorf("$ProviderCmdlets in %s is out of date.\nlisted: %v\nbridge (without $RoleManagementCmdlets): %v", roleGroupScript, listed, want)
+	}
+}
+
+// The RBAC cmdlets belong to $RoleManagementCmdlets, never to $ProviderCmdlets:
+// they are only checked and granted with -IncludeRoleManagement.
+func TestRoleManagementCmdletsAreSeparate(t *testing.T) {
+	rbac := map[string]bool{}
+	for _, c := range quotedList(t, rbacListRe, "$RoleManagementCmdlets") {
+		rbac[c] = true
+	}
+	if len(rbac) == 0 {
+		t.Fatal("$RoleManagementCmdlets is empty")
+	}
+	for _, c := range quotedList(t, listRe, "$ProviderCmdlets") {
+		if rbac[c] {
+			t.Errorf("%s is in $ProviderCmdlets and in $RoleManagementCmdlets", c)
+		}
 	}
 }
 
@@ -353,12 +395,11 @@ func TestMapiAuthenticationFromExchangeServers(t *testing.T) {
 }
 
 // TestRunPs1CmdletList keeps test/cmdlets.txt, the cmdlets test/run.ps1 checks
-// before the integration tests, equal to $ProviderCmdlets. The lab copies only
+// before the integration tests, equal to $ProviderCmdlets and
+// $RoleManagementCmdlets together. The lab copies only
 // the test folder to the Windows machine that runs the tests.
 func TestRunPs1CmdletList(t *testing.T) {
-	listed := quotedList(t, listRe, "$ProviderCmdlets")
-	sort.Strings(listed)
-	want := strings.Join(listed, "\n") + "\n"
+	want := strings.Join(scriptCmdlets(t), "\n") + "\n"
 	data, err := os.ReadFile("../test/cmdlets.txt")
 	if err != nil || string(data) != want {
 		t.Errorf("test/cmdlets.txt is out of date (%v): write the cmdlets of $ProviderCmdlets in it, one per line:\n%s", err, want)
@@ -430,5 +471,57 @@ func TestGuideListsTheReadRoleGroup(t *testing.T) {
 		if !strings.Contains(string(guide), want) {
 			t.Errorf("the authentication guide does not mention %s", want)
 		}
+	}
+}
+
+// TestIncludeRoleManagement checks that Role Management and its cmdlets are
+// only part of the role group with -IncludeRoleManagement: without the switch
+// the script grants and checks exactly what it did before the RBAC resources.
+func TestIncludeRoleManagement(t *testing.T) {
+	if _, err := exec.LookPath("pwsh"); err != nil {
+		t.Skip("pwsh not installed")
+	}
+	run := func(args string) string {
+		script := `
+$env:MSEXCHANGESERVER_ROLEGROUP_NO_RUN = "1"
+. ./` + roleGroupScript + ` ` + args + `
+"$($ProviderRoles -contains 'Role Management') $($ProviderCmdlets -contains 'New-RoleGroup')"
+`
+		out, err := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
+		if err != nil {
+			t.Fatalf("pwsh: %v\n%s", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if out := run(""); out != "False False" {
+		t.Errorf("without the switch: %s, want False False", out)
+	}
+	if out := run("-IncludeRoleManagement"); out != "True True" {
+		t.Errorf("with -IncludeRoleManagement: %s, want True True", out)
+	}
+}
+
+// TestDelegatingRoles: the roles the write group may hand out get a delegating
+// assignment, only with -IncludeRoleManagement (Exchange requires it to derive
+// or assign a role).
+func TestDelegatingRoles(t *testing.T) {
+	if _, err := exec.LookPath("pwsh"); err != nil {
+		t.Skip("pwsh not installed")
+	}
+	run := func(args string) (string, error) {
+		script := `
+$env:MSEXCHANGESERVER_ROLEGROUP_NO_RUN = "1"
+. ./` + roleGroupScript + ` ` + args + `
+$DelegatingRoles -join "|"
+`
+		out, err := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
+		return strings.TrimSpace(string(out)), err
+	}
+	if out, err := run(`-DelegatingRoles "Mail Recipients"`); err == nil {
+		t.Errorf("-DelegatingRoles without -IncludeRoleManagement must fail: %s", out)
+	}
+	out, err := run(`-IncludeRoleManagement -DelegatingRoles "Mail Recipients","MyBaseOptions"`)
+	if err != nil || out != "Mail Recipients|MyBaseOptions" {
+		t.Errorf("with -IncludeRoleManagement: %v %s", err, out)
 	}
 }
