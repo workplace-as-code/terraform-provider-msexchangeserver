@@ -35,7 +35,7 @@ resource "msexchangeserver_management_role_assignment" "paris_databases" {
 
 ### Required
 
-- `role` (String) The management role: a built-in role or a `msexchangeserver_management_role`. The provider's account needs a delegating assignment of it. Changing it creates a new assignment.
+- `role` (String) The management role: a built-in role or a `msexchangeserver_management_role`. The provider's account needs a delegating assignment of it or of its parent role. Changing it creates a new assignment.
 - `role_group` (String) Name of the custom role group that gets the role, for example a `msexchangeserver_role_group`. Built-in role groups are refused. Changing it creates a new assignment.
 
 ### Optional
@@ -47,7 +47,7 @@ resource "msexchangeserver_management_role_assignment" "paris_databases" {
 - `exclusive_recipient_write_scope` (String) Exclusive management scope that limits the recipients the role can change.
 - `name` (String) Name of the assignment. Exchange names it `<role>-<role group>` when it is not set. Changing it creates a new assignment.
 - `recipient_organizational_unit_scope` (String) Organizational unit, as a canonical name such as `contoso.com/Paris`, that limits the recipients the role can change.
-- `recipient_relative_write_scope` (String) Built-in recipient scope, one of `None`, `Organization`, `Self`, `MyDistributionGroups`, `MailboxICanDelegate`, when no other recipient scope is set. Exchange sets it to the kind of the scope otherwise.
+- `recipient_relative_write_scope` (String) Built-in recipient scope, one of `None`, `Organization`, `Self`, `MyDistributionGroups`, `MailboxICanDelegate`, when no other recipient scope is set. Null when another recipient scope is set.
 
 ### Read-Only
 
@@ -61,7 +61,7 @@ Only assignments of custom role groups are managed. Assignments of built-in role
 
 ## Permissions
 
-The provider's account needs the **Role Management** role, which the **Organization Management** role group includes and the role group created by [`tools/new_role_group.ps1`](https://github.com/workplace-as-code/terraform-provider-msexchangeserver/blob/main/tools/new_role_group.ps1) gets with `-IncludeRoleManagement`. Exchange only lets the account assign the roles it has a delegating assignment of: the script grants them with `-DelegatingRoles`. See the [Authentication guide](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/guides/authentication).
+The provider's account needs the **Role Management** role, which the **Organization Management** role group includes and the role group created by [`tools/new_role_group.ps1`](https://github.com/workplace-as-code/terraform-provider-msexchangeserver/blob/main/tools/new_role_group.ps1) gets with `-IncludeRoleManagement`. Exchange only lets the account assign a role when it has a delegating assignment of that role or of its parent role: the script grants them with `-DelegatingRoles`. See the [Authentication guide](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/guides/authentication).
 
 ## Microsoft documentation
 

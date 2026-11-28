@@ -32,7 +32,7 @@ output "organization_management_description" {
 ### Read-Only
 
 - `description` (String) Description of the role group.
-- `display_name` (String) Name shown in the Exchange admin center. Defaults to `name`.
+- `display_name` (String) Name shown in the Exchange admin center. Exchange leaves it empty when not set.
 - `id` (String) The object name (same as `name`).
 
 ## Permissions

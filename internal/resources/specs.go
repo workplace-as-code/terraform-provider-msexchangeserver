@@ -604,7 +604,8 @@ var objectSpecs = []objectSpec{
 			"change. Built-in role groups (Organization Management, ...) cannot be changed or removed; read them " +
 			"with the data source.",
 		fields: []field{
-			stringAttr("display_name", "DisplayName", "Name shown in the Exchange admin center. Defaults to `name`."),
+			stringAttr("display_name", "DisplayName", "Name shown in the Exchange admin center. Exchange leaves it "+
+				"empty when not set."),
 			stringAttr("description", "Description", "Description of the role group."),
 		},
 	},

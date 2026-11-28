@@ -81,10 +81,11 @@ function Get-BridgeAssignmentScopes($A) {
         CustomRecipientWriteScope = ""; ExclusiveRecipientWriteScope = ""; RecipientOrganizationalUnitScope = ""
         CustomConfigWriteScope = ""; ExclusiveConfigWriteScope = ""; RecipientRelativeWriteScope = $recipient
     }
+    # A named scope is not a relative one: RecipientRelativeWriteScope stays "".
     switch ($recipient) {
-        "CustomRecipientScope"    { $s.CustomRecipientWriteScope = $recipientValue }
-        "ExclusiveRecipientScope" { $s.ExclusiveRecipientWriteScope = $recipientValue }
-        "OU"                      { $s.RecipientOrganizationalUnitScope = $recipientValue }
+        "CustomRecipientScope"    { $s.CustomRecipientWriteScope = $recipientValue; $s.RecipientRelativeWriteScope = "" }
+        "ExclusiveRecipientScope" { $s.ExclusiveRecipientWriteScope = $recipientValue; $s.RecipientRelativeWriteScope = "" }
+        "OU"                      { $s.RecipientOrganizationalUnitScope = $recipientValue; $s.RecipientRelativeWriteScope = "" }
     }
     switch ($config) {
         "CustomConfigScope"    { $s.CustomConfigWriteScope = $configValue }

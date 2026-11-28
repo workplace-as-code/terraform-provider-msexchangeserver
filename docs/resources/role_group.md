@@ -29,7 +29,7 @@ resource "msexchangeserver_role_group" "paris_helpdesk" {
 ### Optional
 
 - `description` (String) Description of the role group.
-- `display_name` (String) Name shown in the Exchange admin center. Defaults to `name`.
+- `display_name` (String) Name shown in the Exchange admin center. Exchange leaves it empty when not set.
 
 ### Read-Only
 

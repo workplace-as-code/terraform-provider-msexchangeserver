@@ -627,7 +627,7 @@ Step "missing" management_role_assignment.ps1 Get "Nope" $null
 	expectLines(t, out,
 		"create calls: New CustomConfigWriteScope=Paris servers CustomRecipientWriteScope=Paris recipients Role=Databases SecurityGroup=Paris Helpdesk\n",
 		`"RoleGroup":"Paris Helpdesk"`, `"CustomRecipientWriteScope":"Paris recipients"`, `"CustomConfigWriteScope":"Paris servers"`,
-		`"RecipientRelativeWriteScope":"CustomRecipientScope"`,
+		`"RecipientRelativeWriteScope":""`,
 		"same calls: \n",
 		"swap calls: Set Enabled=False ExclusiveConfigWriteScope=Paris databases ExclusiveRecipientWriteScope=Paris exclusive\n",
 		`"ExclusiveRecipientWriteScope":"Paris exclusive"`, `"ExclusiveConfigWriteScope":"Paris databases"`,

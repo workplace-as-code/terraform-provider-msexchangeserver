@@ -146,6 +146,7 @@ $RestoreTargets = @("-target=msexchangeserver_oab_virtual_directory.test", "-tar
     "-target=msexchangeserver_exchange_certificate_services.original_iis",
     "-target=msexchangeserver_exchange_certificate_services.original_smtp", "-var", "restore=true")
 $restorePending = $false
+$originalPolicy = $null
 # Resource types listed by terraform query.
 $ListTypes = @("accepted_domain", "remote_domain", "transport_rule", "owa_mailbox_policy",
     "mobile_device_mailbox_policy", "email_address_policy", "retention_policy",
@@ -165,6 +166,20 @@ function Stop-Test([string]$Message) {
     Write-Host "  FAIL $Message" -ForegroundColor Red
     Write-Log "  FAIL $Message"
     throw $Message
+}
+
+# Get-DefaultPolicyState returns the default role assignment policy: its name and
+# its roles (leaf names, sorted), or $null when none is the default. The suite
+# records it at the start and compares it at the end: a difference means a test
+# changed the default policy or its roles. Plain cmdlet call (NoLanguage mode),
+# the result is processed here.
+function Get-DefaultPolicyState($Session) {
+    $policies = @(Invoke-Command -Session $Session -ScriptBlock { Get-RoleAssignmentPolicy } |
+        Select-Object Name, IsDefault, AssignedRoles)
+    $default = @($policies | Where-Object { "$($_.IsDefault)" -eq "True" }) | Select-Object -First 1
+    if ($null -eq $default) { return $null }
+    $roles = @(@($default.AssignedRoles) | ForEach-Object { ([string]$_) -replace '^.*\\', '' } | Sort-Object)
+    return "$($default.Name) [$($roles -join ', ')]"
 }
 
 # Invoke-Tf runs terraform with the given arguments and returns its exit code
@@ -351,6 +366,7 @@ try {
         # An assignment of a built-in role group, read by a data source.
         $orgAssignments = @(Invoke-Command -Session $session -ScriptBlock { Get-ManagementRoleAssignment -RoleAssignee "Organization Management" } |
             Select-Object Name, RoleAssignmentDelegationType)
+        $originalPolicy = Get-DefaultPolicyState $session
         # Only to show the version: the provider's role group has no Get-ExchangeServer.
         $servers = @(try { Invoke-Command -Session $session -ScriptBlock { Get-ExchangeServer } -ErrorAction Stop } catch { })
         # The cmdlets the account can run, for the preflight below.
@@ -406,6 +422,10 @@ try {
     $originalOab = @($oabs | Where-Object { "$($_.IsDefault)" -eq "True" -and "$($_.Name)" -ne "TF-CI-OAB" }) | Select-Object -First 1
     if ($null -eq $originalOab) { Stop-Test "No default offline address book found besides TF-CI-OAB: make the original one the default first" }
     Write-Pass "Default offline address book: $($originalOab.Name)"
+    # The default role assignment policy and its roles, which the RBAC objects must
+    # never change: checked again in the finally block, also when a phase fails.
+    if ($null -eq $originalPolicy) { Stop-Test "No default role assignment policy found: the suite cannot check that it leaves it alone" }
+    Write-Pass "Default role assignment policy: $originalPolicy"
     $builtinAssignment = @($orgAssignments | Where-Object { "$($_.RoleAssignmentDelegationType)" -eq "Regular" }) | Select-Object -First 1
     if ($null -eq $builtinAssignment) { Stop-Test "No regular role assignment of Organization Management found" }
     Write-Pass "Role assignment of Organization Management read by a data source: $($builtinAssignment.Name)"
@@ -663,4 +683,20 @@ try {
     Remove-Item Env:EXCHANGE_PASSWORD, Env:EXCHANGE_AUTH_METHOD -ErrorAction SilentlyContinue
     Write-Host ""
     Write-Host "Log: $Log"
+    # The default role assignment policy must be the same, with the same roles
+    # (also when a phase failed). A difference fails the suite, whatever else happened.
+    if ($null -ne $originalPolicy) {
+        $policyNow = $null
+        $policyError = ""
+        try {
+            $checkSession = New-PSSession -ConfigurationName Microsoft.Exchange -ConnectionUri "${scheme}://$Server/PowerShell/" @credential
+            try { $policyNow = Get-DefaultPolicyState $checkSession } finally { Remove-PSSession $checkSession }
+        } catch {
+            $policyError = " (could not read it: $($_.Exception.Message))"
+        }
+        if ($policyNow -ne $originalPolicy) {
+            Stop-Test "The default role assignment policy changed during the run$policyError. Before: $originalPolicy. After: $policyNow"
+        }
+        Write-Pass "Default role assignment policy unchanged: $policyNow"
+    }
 }

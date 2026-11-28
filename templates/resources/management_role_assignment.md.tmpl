@@ -23,7 +23,7 @@ Only assignments of custom role groups are managed. Assignments of built-in role
 
 ## Permissions
 
-The provider's account needs the **Role Management** role, which the **Organization Management** role group includes and the role group created by [`tools/new_role_group.ps1`](https://github.com/workplace-as-code/terraform-provider-msexchangeserver/blob/main/tools/new_role_group.ps1) gets with `-IncludeRoleManagement`. Exchange only lets the account assign the roles it has a delegating assignment of: the script grants them with `-DelegatingRoles`. See the [Authentication guide](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/guides/authentication).
+The provider's account needs the **Role Management** role, which the **Organization Management** role group includes and the role group created by [`tools/new_role_group.ps1`](https://github.com/workplace-as-code/terraform-provider-msexchangeserver/blob/main/tools/new_role_group.ps1) gets with `-IncludeRoleManagement`. Exchange only lets the account assign a role when it has a delegating assignment of that role or of its parent role: the script grants them with `-DelegatingRoles`. See the [Authentication guide](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/guides/authentication).
 
 ## Microsoft documentation
 

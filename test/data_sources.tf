@@ -206,7 +206,7 @@ data "msexchangeserver_management_scope" "recipients" {
 
   lifecycle {
     postcondition {
-      condition     = self.recipient_restriction_filter != null && self.server_restriction_filter == null
+      condition     = self.recipient_restriction_filter != "" && self.server_restriction_filter == ""
       error_message = "The data source did not read the recipient filter of the scope."
     }
   }
@@ -218,7 +218,7 @@ data "msexchangeserver_management_scope" "servers" {
 
   lifecycle {
     postcondition {
-      condition     = self.server_restriction_filter != null && self.recipient_restriction_filter == null
+      condition     = self.server_restriction_filter != "" && self.recipient_restriction_filter == ""
       error_message = "The data source did not read the server filter of the scope."
     }
   }

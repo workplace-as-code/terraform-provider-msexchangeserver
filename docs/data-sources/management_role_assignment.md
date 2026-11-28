@@ -38,8 +38,8 @@ output "paris_scope" {
 - `exclusive_recipient_write_scope` (String) Exclusive management scope that limits the recipients the role can change.
 - `id` (String) The assignment name.
 - `recipient_organizational_unit_scope` (String) Organizational unit, as a canonical name such as `contoso.com/Paris`, that limits the recipients the role can change.
-- `recipient_relative_write_scope` (String) Built-in recipient scope, one of `None`, `Organization`, `Self`, `MyDistributionGroups`, `MailboxICanDelegate`, when no other recipient scope is set. Exchange sets it to the kind of the scope otherwise.
-- `role` (String) The management role: a built-in role or a `msexchangeserver_management_role`. The provider's account needs a delegating assignment of it. Changing it creates a new assignment.
+- `recipient_relative_write_scope` (String) Built-in recipient scope, one of `None`, `Organization`, `Self`, `MyDistributionGroups`, `MailboxICanDelegate`, when no other recipient scope is set. Null when another recipient scope is set.
+- `role` (String) The management role: a built-in role or a `msexchangeserver_management_role`. The provider's account needs a delegating assignment of it or of its parent role. Changing it creates a new assignment.
 - `role_group` (String) Name of the custom role group that gets the role, for example a `msexchangeserver_role_group`. Built-in role groups are refused. Changing it creates a new assignment.
 
 ## Permissions

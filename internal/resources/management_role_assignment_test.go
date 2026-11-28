@@ -78,6 +78,16 @@ func TestAssignmentScopesExclusive(t *testing.T) {
 	if d := validateResource(t, r, base(map[string]tftypes.Value{"recipient_relative_write_scope": str("Self")})); d.HasError() {
 		t.Errorf("Self must be valid, got %v", d)
 	}
+	// terraform validate runs with unknown variables: `var.x ? scope : null`
+	// is unknown, not set (lab, Task 7).
+	unknown := tftypes.NewValue(tftypes.String, tftypes.UnknownValue)
+	d = validateResource(t, r, base(map[string]tftypes.Value{
+		"custom_recipient_write_scope": unknown, "recipient_organizational_unit_scope": unknown,
+		"custom_config_write_scope": unknown, "exclusive_config_write_scope": unknown,
+	}))
+	if d.HasError() {
+		t.Errorf("unknown scopes must not count as set, got %v", d)
+	}
 }
 
 func TestAssignmentFromAPI(t *testing.T) {
@@ -93,7 +103,7 @@ func TestAssignmentFromAPI(t *testing.T) {
 	m, err := managementRoleAssignmentFromAPI(prior, []byte(`{"Name":"Mail Recipients-Paris Helpdesk","Role":"Mail Recipients",`+
 		`"RoleGroup":"Paris Helpdesk","CustomRecipientWriteScope":"Paris recipients","ExclusiveRecipientWriteScope":"",`+
 		`"RecipientOrganizationalUnitScope":"","CustomConfigWriteScope":"","ExclusiveConfigWriteScope":"",`+
-		`"RecipientRelativeWriteScope":"CustomRecipientScope","Enabled":true}`))
+		`"RecipientRelativeWriteScope":"","Enabled":true}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,8 +117,10 @@ func TestAssignmentFromAPI(t *testing.T) {
 		!m.CustomConfigWriteScope.IsNull() || !m.ExclusiveConfigWriteScope.IsNull() {
 		t.Error("scopes Exchange does not report stay null")
 	}
-	if !m.Enabled.ValueBool() || m.RecipientRelativeWriteScope.ValueString() != "CustomRecipientScope" {
-		t.Errorf("enabled and relative scope come from Exchange: %v %v", m.Enabled, m.RecipientRelativeWriteScope)
+	// With a named scope there is no relative scope: a value there would make
+	// the configuration terraform query generates invalid (lab, Task 7).
+	if !m.Enabled.ValueBool() || !m.RecipientRelativeWriteScope.IsNull() {
+		t.Errorf("enabled comes from Exchange, no relative scope: %v %v", m.Enabled, m.RecipientRelativeWriteScope)
 	}
 }
 

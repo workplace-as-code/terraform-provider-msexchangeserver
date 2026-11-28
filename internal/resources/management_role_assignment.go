@@ -101,7 +101,8 @@ func (r *managementRoleAssignmentResource) Schema(_ context.Context, _ resource.
 			"role": schema.StringAttribute{
 				Required: true,
 				MarkdownDescription: "The management role: a built-in role or a `msexchangeserver_management_role`. " +
-					"The provider's account needs a delegating assignment of it. Changing it creates a new assignment.",
+					"The provider's account needs a delegating assignment of it or of its parent role. " +
+					"Changing it creates a new assignment.",
 				PlanModifiers: replace,
 			},
 			"role_group": schema.StringAttribute{
@@ -119,7 +120,7 @@ func (r *managementRoleAssignmentResource) Schema(_ context.Context, _ resource.
 				Optional: true,
 				Computed: true,
 				MarkdownDescription: "Built-in recipient scope, one of `" + strings.Join(relativeWriteScopes, "`, `") + "`, " +
-					"when no other recipient scope is set. Exchange sets it to the kind of the scope otherwise.",
+					"when no other recipient scope is set. Null when another recipient scope is set.",
 			},
 			"custom_config_write_scope": scope("Management scope that limits the servers or databases the role can change."),
 			"exclusive_config_write_scope": scope("Exclusive management scope that limits the servers or databases " +
@@ -144,10 +145,12 @@ func (r *managementRoleAssignmentResource) ValidateConfig(ctx context.Context, r
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	// Unknown values (terraform validate runs with unknown variables) are not
+	// counted: the check runs again at plan time, once they are known.
 	count := func(values ...types.String) int {
 		n := 0
 		for _, v := range values {
-			if !v.IsNull() {
+			if known(v) {
 				n++
 			}
 		}
@@ -301,7 +304,7 @@ func managementRoleAssignmentFromAPI(prior managementRoleAssignmentModel, output
 	m.CustomRecipientWriteScope = foldOrNull(prior.CustomRecipientWriteScope, a.CustomRecipientWriteScope)
 	m.ExclusiveRecipientWriteScope = foldOrNull(prior.ExclusiveRecipientWriteScope, a.ExclusiveRecipientWriteScope)
 	m.RecipientOrganizationalUnitScope = foldOrNull(prior.RecipientOrganizationalUnitScope, a.RecipientOrganizationalUnitScope)
-	m.RecipientRelativeWriteScope = foldString(prior.RecipientRelativeWriteScope, a.RecipientRelativeWriteScope)
+	m.RecipientRelativeWriteScope = foldOrNull(prior.RecipientRelativeWriteScope, a.RecipientRelativeWriteScope)
 	m.CustomConfigWriteScope = foldOrNull(prior.CustomConfigWriteScope, a.CustomConfigWriteScope)
 	m.ExclusiveConfigWriteScope = foldOrNull(prior.ExclusiveConfigWriteScope, a.ExclusiveConfigWriteScope)
 	m.Enabled = types.BoolValue(a.Enabled)
