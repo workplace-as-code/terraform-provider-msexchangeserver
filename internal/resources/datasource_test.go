@@ -97,7 +97,12 @@ func (r *appearingResource) Delete(context.Context, resource.DeleteRequest, *res
 // readAppearing runs the data source of an appearingResource on "TF-Test".
 func readAppearing(t *testing.T, r *appearingResource) datasource.ReadResponse {
 	t.Helper()
-	ctx := context.Background()
+	return readAppearingWith(t, context.Background(), r)
+}
+
+// readAppearingWith is readAppearing with the context of the read.
+func readAppearingWith(t *testing.T, ctx context.Context, r *appearingResource) datasource.ReadResponse {
+	t.Helper()
 	d := &resourceDataSource{resource: r, key: "name"}
 	var s datasource.SchemaResponse
 	d.Schema(ctx, datasource.SchemaRequest{}, &s)
@@ -147,5 +152,17 @@ func TestDataSourceMissingObjectFailsAfterWaits(t *testing.T) {
 	}
 	if r.reads != len(client.NotFoundWaits)+1 {
 		t.Errorf("%d reads, want %d", r.reads, len(client.NotFoundWaits)+1)
+	}
+}
+
+// TestDataSourceCancelledReportsCancel: a read stopped by Ctrl+C or a timeout
+// says so, instead of claiming that the object does not exist.
+func TestDataSourceCancelledReportsCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	resp := readAppearingWith(t, ctx, &appearingResource{})
+	if !resp.Diagnostics.HasError() || resp.Diagnostics.Errors()[0].Summary() != "Read cancelled" {
+		t.Fatalf("diagnostics %v, want Read cancelled", resp.Diagnostics)
 	}
 }

@@ -160,7 +160,7 @@ func (d *resourceDataSource) Read(ctx context.Context, req datasource.ReadReques
 	// An object not found yet is read again (client.WaitUntilFound).
 	rs := d.resourceSchema(ctx)
 	var read resource.ReadResponse
-	client.WaitUntilFound(ctx, func() bool {
+	found := client.WaitUntilFound(ctx, func() bool {
 		empty := tfsdk.State{Schema: rs, Raw: tftypes.NewValue(rs.Type().TerraformType(ctx), nil)}
 		imported := resource.ImportStateResponse{State: empty}
 		importer.ImportState(ctx, resource.ImportStateRequest{ID: name.ValueString()}, &imported)
@@ -171,6 +171,10 @@ func (d *resourceDataSource) Read(ctx context.Context, req datasource.ReadReques
 		d.resource.Read(ctx, resource.ReadRequest{State: imported.State}, &read)
 		return read.Diagnostics.HasError() || !read.State.Raw.IsNull()
 	})
+	if !found && ctx.Err() != nil {
+		resp.Diagnostics.AddError("Read cancelled", ctx.Err().Error())
+		return
+	}
 	resp.Diagnostics.Append(read.Diagnostics...)
 	if resp.Diagnostics.HasError() {
 		return

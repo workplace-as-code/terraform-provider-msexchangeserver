@@ -8,7 +8,8 @@ import (
 // NotFoundWaits are the pauses between reads of an object a data source does
 // not find yet: about 30 seconds in all. A data source often reads an object
 // created earlier in the same apply, through another session that may use
-// another domain controller, which can lag (15 s seen on a lab).
+// another domain controller, which can lag: a role group was still not found
+// after 15 s on a lab, so the same 30 s as Wait-BridgeConsistent.
 var NotFoundWaits = []time.Duration{2 * time.Second, 4 * time.Second, 6 * time.Second, 8 * time.Second, 10 * time.Second}
 
 // WaitUntilFound calls found, then again after each pause of NotFoundWaits,

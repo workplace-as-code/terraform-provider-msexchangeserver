@@ -60,8 +60,9 @@ func TestWaitUntilFoundStopsOnCancel(t *testing.T) {
 	}
 }
 
-// TestNotFoundWaitsCoverTheLabLag: about 30 s in all, more than the 15 s a
-// role group took to reach the second domain controller on the lab.
+// TestNotFoundWaitsCoverTheLabLag: about 30 s in all, twice the 15 s after
+// which a role group was still not found on the second domain controller of
+// the lab (the lag itself is unknown).
 func TestNotFoundWaitsCoverTheLabLag(t *testing.T) {
 	var total time.Duration
 	for _, w := range NotFoundWaits {
