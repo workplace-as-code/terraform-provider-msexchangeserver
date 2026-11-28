@@ -186,20 +186,25 @@ try {
             if ($null -eq $current) { throw "ManagementRoleAssignment '$Identity' couldn't be found." }
             Assert-BridgeRegularAssignment $current
             $have = Get-BridgeAssignmentScopes $current
-            $set = @{}
+            # One Set- per family (recipient scopes, configuration scopes,
+            # Enabled): Exchange's parameter sets do not accept every scope
+            # parameter together, so a change of both families is never one call.
+            $setRecipient = @{}
+            $setConfig = @{}
+            $setEnabled = @{}
 
             # Recipient scope: one kind at a time; Exchange replaces the previous kind.
             $scoped = $false
             foreach ($p in $RecipientScopes) {
                 $want = [string](Get-BridgeWanted $p)
                 if ($want) { $scoped = $true }
-                if ($want -and $want -ne $have[$p]) { $set[$p] = $want }
+                if ($want -and $want -ne $have[$p]) { $setRecipient[$p] = $want }
             }
             if (-not $scoped) {
                 $relative = [string](Get-BridgeWanted "RecipientRelativeWriteScope")
                 $hadScope = @($RecipientScopes | Where-Object { $have[$_] }).Count -gt 0
                 if ($hadScope -or ($relative -and $relative -ne $have.RecipientRelativeWriteScope)) {
-                    $set.RecipientRelativeWriteScope = if ($relative) { $relative } else { "Organization" }
+                    $setRecipient.RecipientRelativeWriteScope = if ($relative) { $relative } else { "Organization" }
                 }
             }
 
@@ -208,15 +213,17 @@ try {
             foreach ($p in $ConfigScopes) {
                 $want = [string](Get-BridgeWanted $p)
                 if ($want) { $scoped = $true }
-                if ($want -and $want -ne $have[$p]) { $set[$p] = $want }
+                if ($want -and $want -ne $have[$p]) { $setConfig[$p] = $want }
             }
             if (-not $scoped) {
-                foreach ($p in $ConfigScopes) { if ($have[$p]) { $set[$p] = $null } }
+                foreach ($p in $ConfigScopes) { if ($have[$p]) { $setConfig[$p] = $null } }
             }
 
             $enabled = Get-BridgeWanted "Enabled" $null
-            if ($null -ne $enabled -and [bool]$enabled -ne [bool](Get-BridgeProp $current "Enabled" $true)) { $set.Enabled = [bool]$enabled }
-            if ($set.Count -gt 0) { Invoke-BridgeRetry { Set-ManagementRoleAssignment -Identity $Identity @set } }
+            if ($null -ne $enabled -and [bool]$enabled -ne [bool](Get-BridgeProp $current "Enabled" $true)) { $setEnabled.Enabled = [bool]$enabled }
+            foreach ($set in @($setRecipient, $setConfig, $setEnabled)) {
+                if ($set.Count -gt 0) { Invoke-BridgeRetry { Set-ManagementRoleAssignment -Identity $Identity @set } }
+            }
             Read-BridgeAssignment (Get-BridgeAssignment $Identity)
         }
 

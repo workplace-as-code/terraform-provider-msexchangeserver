@@ -132,18 +132,22 @@ try {
                 }
                 Assert-BridgeCustomPolicy $p
                 $removed = [System.Collections.Generic.List[string]]::new()
-                foreach ($a in (Get-BridgePolicyAssignments)) {
-                    $role = @("$(Get-BridgeProp $a 'Role' '')" -split '\\' | Where-Object { $_ })[-1]
-                    Invoke-BridgeRetry { Remove-ManagementRoleAssignment -Identity ([string]$a.Name) @BridgeNoConfirm }
-                    $removed.Add($role)
-                }
+                $removingPolicy = $false
                 try {
+                    foreach ($a in (Get-BridgePolicyAssignments)) {
+                        $role = @("$(Get-BridgeProp $a 'Role' '')" -split '\\' | Where-Object { $_ })[-1]
+                        Invoke-BridgeRetry { Remove-ManagementRoleAssignment -Identity ([string]$a.Name) @BridgeNoConfirm }
+                        $removed.Add($role)
+                    }
+                    $removingPolicy = $true
                     Remove-RoleAssignmentPolicy -Identity $Identity @BridgeNoConfirm
                 } catch {
-                    if (-not (Test-BridgeNotFound $_.Exception.Message)) {
-                        # Exchange refuses a policy that mailboxes still use:
-                        # give back the roles taken away, so its users keep
-                        # their end-user rights.
+                    # A policy that is already gone is not an error; an
+                    # assignment that cannot be found is.
+                    if (-not ($removingPolicy -and (Test-BridgeNotFound $_.Exception.Message))) {
+                        # Exchange refuses a policy that mailboxes still use,
+                        # and a removal can fail half way: give back the roles
+                        # taken away, so its users keep their end-user rights.
                         $failure = $_.Exception.Message
                         foreach ($role in $removed) {
                             try { Invoke-BridgeRetry -Create { New-ManagementRoleAssignment -Policy $Identity -Role $role | Out-Null } }

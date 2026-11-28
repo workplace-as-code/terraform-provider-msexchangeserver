@@ -629,14 +629,35 @@ Step "missing" management_role_assignment.ps1 Get "Nope" $null
 		`"RoleGroup":"Paris Helpdesk"`, `"CustomRecipientWriteScope":"Paris recipients"`, `"CustomConfigWriteScope":"Paris servers"`,
 		`"RecipientRelativeWriteScope":""`,
 		"same calls: \n",
-		"swap calls: Set Enabled=False ExclusiveConfigWriteScope=Paris databases ExclusiveRecipientWriteScope=Paris exclusive\n",
+		"swap calls: Set ExclusiveRecipientWriteScope=Paris exclusive; Set ExclusiveConfigWriteScope=Paris databases; Set Enabled=False\n",
 		`"ExclusiveRecipientWriteScope":"Paris exclusive"`, `"ExclusiveConfigWriteScope":"Paris databases"`,
 		"ou calls: Set RecipientOrganizationalUnitScope=contoso.com/Paris\n",
-		"none calls: Set Enabled=True ExclusiveConfigWriteScope=<null> RecipientRelativeWriteScope=Organization\n",
+		"none calls: Set RecipientRelativeWriteScope=Organization; Set ExclusiveConfigWriteScope=<null>; Set Enabled=True\n",
 		"relative calls: Set RecipientRelativeWriteScope=Self\n",
 		"named calls: New Name=Paris phones Role=Mail Recipients SecurityGroup=Paris Helpdesk; Set Enabled=False\n",
 		`"Name":"Paris phones"`, `"Enabled":false`,
 		"missing: \n",
+	)
+}
+
+// An update that changes both scope families is one Set- per family, then one
+// for Enabled: Exchange's parameter sets do not take every recipient and
+// configuration scope parameter together (Learn, set-managementroleassignment:
+// -ExclusiveConfigWriteScope is in the ExclusiveScope set only,
+// -CustomConfigWriteScope is not). Removing the configuration scope is its own
+// call too.
+func TestAssignmentUpdateOneSetPerFamily(t *testing.T) {
+	out := runAssignmentScripts(t, `
+Step "create" management_role_assignment.ps1 Create "" @{ Role = "Databases"; RoleGroup = "Paris Helpdesk"; CustomRecipientWriteScope = "Paris recipients"
+    ExclusiveConfigWriteScope = "Paris databases"; Enabled = $true }
+Step "both" management_role_assignment.ps1 Update "Databases-Paris Helpdesk" @{ Role = "Databases"; RoleGroup = "Paris Helpdesk"; ExclusiveRecipientWriteScope = "Paris exclusive"
+    CustomConfigWriteScope = "Paris servers"; Enabled = $true }
+Step "remove" management_role_assignment.ps1 Update "Databases-Paris Helpdesk" @{ Role = "Databases"; RoleGroup = "Paris Helpdesk"; CustomRecipientWriteScope = "Paris recipients"
+    Enabled = $false }
+`)
+	expectLines(t, out,
+		"both calls: Set ExclusiveRecipientWriteScope=Paris exclusive; Set CustomConfigWriteScope=Paris servers\n",
+		"remove calls: Set CustomRecipientWriteScope=Paris recipients; Set CustomConfigWriteScope=<null>; Set Enabled=False\n",
 	)
 }
 
@@ -698,6 +719,7 @@ if (-not (Get-Variable -Scope Global -Name Policies -ErrorAction SilentlyContinu
     $global:Calls = [System.Collections.Generic.List[string]]::new()
     $global:FailRemovePolicy = $false
     $global:FailNewAssignment = ""
+    $global:FailRemoveAssignment = ""
     $global:Policies = [ordered]@{}
     $global:Assignments = [ordered]@{}
     function global:Add-StubPolicy($Name, $IsDefault, $Slash, [string[]]$Roles) {
@@ -756,6 +778,7 @@ function global:New-ManagementRoleAssignment { param($Policy, $Role)
 }
 function global:Remove-ManagementRoleAssignment { param($Identity, $Confirm)
     if ($Confirm -ne $false) { throw "Remove-ManagementRoleAssignment asked for a confirmation" }
+    if ($global:FailRemoveAssignment -eq $Identity) { throw "Remove-ManagementRoleAssignment failed for $Identity." }
     $global:Calls.Add("RemoveAssignment $Identity")
     $global:Assignments.Remove($Identity)
 }
@@ -843,6 +866,24 @@ Step "both" role_assignment_policy.ps1 Delete "Paris Users" $null
 			"NewAssignment Policy=Paris Users Role=MyBaseOptions; NewAssignment Policy=Paris Users Role=MyContactInformation\n",
 		"assignments: MyBaseOptions-Paris Users,MyContactInformation-Paris Users",
 		"New-ManagementRoleAssignment failed for MyContactInformation.",
+	)
+}
+
+// The removal of an assignment can fail too, before the policy itself is
+// removed: the roles removed so far are given back, the policy is not removed,
+// and the error holds Exchange's message.
+func TestPolicyDeleteRestoresRolesWhenAssignmentRemovalFails(t *testing.T) {
+	out := runPolicyScripts(t, `
+$global:FailRemoveAssignment = "MyContactInformation-Paris Users"
+Step "restore" role_assignment_policy.ps1 Delete "Paris Users" $null
+"assignments: " + (@($global:Assignments.Keys | Where-Object { $_ -like "*-Paris Users" } | Sort-Object) -join ",")
+"policy left: " + $global:Policies.Contains("Paris Users")
+`)
+	expectLines(t, out,
+		"RoleAssignmentPolicy Delete failed: Remove-ManagementRoleAssignment failed for MyContactInformation-Paris Users.",
+		"restore calls: RemoveAssignment MyBaseOptions-Paris Users; NewAssignment Policy=Paris Users Role=MyBaseOptions\n",
+		"assignments: MyBaseOptions-Paris Users,MyContactInformation-Paris Users",
+		"policy left: True",
 	)
 }
 
