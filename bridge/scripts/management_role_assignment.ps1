@@ -165,7 +165,17 @@ try {
             $a = Wait-BridgeConsistent -MaxAttempts 8 -Read { Get-BridgeAssignment $name } -Check { param($o) $null -ne $o }
             if ($null -eq $a) { throw "ManagementRoleAssignment '$name' was created but is not readable yet." }
             if ((Get-BridgeWanted "Enabled" $true) -eq $false) {
-                Invoke-BridgeRetry { Set-ManagementRoleAssignment -Identity $name -Enabled $false }
+                try {
+                    Invoke-BridgeRetry { Set-ManagementRoleAssignment -Identity $name -Enabled $false }
+                } catch {
+                    # Left enabled and outside the state, the assignment would
+                    # make the next apply fail on its name: remove it.
+                    $failure = $_.Exception.Message
+                    try { Remove-ManagementRoleAssignment -Identity $name @BridgeNoConfirm } catch {
+                        $failure += " The new assignment '$name' could not be removed either: $($_.Exception.Message)"
+                    }
+                    throw $failure
+                }
             }
             Read-BridgeAssignment (Get-BridgeAssignment $name)
         }

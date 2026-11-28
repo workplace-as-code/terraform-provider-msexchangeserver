@@ -42,6 +42,10 @@ func checkManagementScope(config, _, state map[string]attr.Value) diag.Diagnosti
 		diags.AddAttributeError(path.Root("name"), "A management scope takes one kind of filter",
 			"Set either recipient_restriction_filter (with recipient_root), or server_restriction_filter, or "+
 				"database_restriction_filter: Exchange refuses a scope that mixes them.")
+	case state == nil && set("recipient_root") && !set("recipient_restriction_filter"):
+		diags.AddAttributeError(path.Root("recipient_root"), "recipient_root needs recipient_restriction_filter",
+			"New-ManagementScope takes a recipient root only together with a recipient filter: set "+
+				"recipient_restriction_filter.")
 	case families == 0 && state == nil:
 		diags.AddAttributeError(path.Root("name"), "A management scope needs a filter",
 			"Set recipient_restriction_filter, server_restriction_filter or database_restriction_filter.")

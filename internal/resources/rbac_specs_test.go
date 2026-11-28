@@ -165,6 +165,9 @@ func TestScopeRefusesTwoFamilies(t *testing.T) {
 		{"root with server", map[string]string{"recipient_root": "contoso.com/Paris",
 			"server_restriction_filter": "Name -like 'EX*'"}, nil, true},
 		{"no filter on creation", map[string]string{}, nil, true},
+		{"root without filter on creation", map[string]string{"recipient_root": "contoso.com/Paris"}, nil, true},
+		{"root without filter on update", map[string]string{"recipient_root": "contoso.com/Paris"},
+			scopeAttrs(map[string]string{"recipient_restriction_filter": "A -eq 1"}), false},
 		{"no filter on update", map[string]string{}, scopeAttrs(map[string]string{"recipient_restriction_filter": "A -eq 1"}), false},
 	}
 	for _, c := range cases {
@@ -189,5 +192,21 @@ func TestForceNewBoolReplaces(t *testing.T) {
 	a, ok := resp.Schema.Attributes["exclusive"].(schema.BoolAttribute)
 	if !ok || len(a.PlanModifiers) < 2 {
 		t.Errorf("exclusive must have a replace plan modifier, got %+v", a.PlanModifiers)
+	}
+}
+
+// TestScopeRootNeedsFilter: New-ManagementScope takes -RecipientRoot only with
+// -RecipientRestrictionFilter, so a scope created with a root and no filter is
+// refused at plan time (an update may change the root alone).
+func TestScopeRootNeedsFilter(t *testing.T) {
+	check := specByType(t, "management_scope").planCheck
+	config := scopeAttrs(map[string]string{"recipient_root": "contoso.com/Paris"})
+	d := check(config, config, nil)
+	if !d.HasError() || !diagHasError(d, "recipient_restriction_filter") {
+		t.Errorf("a root without a filter must be refused on creation, naming the filter: %v", d)
+	}
+	state := scopeAttrs(map[string]string{"recipient_restriction_filter": "A -eq 1"})
+	if d := check(config, config, state); d.HasError() {
+		t.Errorf("an update may change the root alone: %v", d)
 	}
 }

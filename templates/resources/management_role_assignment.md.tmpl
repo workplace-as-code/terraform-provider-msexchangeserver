@@ -17,7 +17,7 @@ description: |-
 
 ## Scopes
 
-Set at most one recipient scope (`custom_recipient_write_scope`, `exclusive_recipient_write_scope`, `recipient_organizational_unit_scope` or `recipient_relative_write_scope`) and at most one configuration scope (`custom_config_write_scope` or `exclusive_config_write_scope`); a recipient scope and a configuration scope can be combined. Without a recipient scope, the role applies to its built-in scope, `recipient_relative_write_scope` (the whole organization by default). The scopes are authoritative: removing a scope from the configuration gives the role back its built-in scope.
+Set at most one recipient scope (`custom_recipient_write_scope`, `exclusive_recipient_write_scope`, `recipient_organizational_unit_scope` or `recipient_relative_write_scope`) and at most one configuration scope (`custom_config_write_scope` or `exclusive_config_write_scope`); a recipient scope and a configuration scope can be combined. Without a recipient scope, the role applies to its built-in scope, `recipient_relative_write_scope` (the whole organization by default). Removing a named scope (custom, exclusive or organizational unit) from the configuration gives the role back its built-in scope; a `recipient_relative_write_scope` that is removed stays as it is.
 
 Only assignments of custom role groups are managed. Assignments of built-in role groups, delegating assignments and assignments of a policy or a user can be read with the data source, not changed. Edge Transport servers have no role-based access control.
 

@@ -40,7 +40,7 @@ resource "msexchangeserver_role_assignment_policy" "paris_users" {
 
 The policy owns its roles: Terraform adds the role assignments that are missing and removes the ones that are left out of `roles`. A role given to the policy outside Terraform shows as a change.
 
-The built-in *Default Role Assignment Policy* can be read with the data source, not changed. A policy that is the default is never destroyed: Terraform stops with an error, and a `removed` block with `destroy = false` stops managing it. Edge Transport servers have no role-based access control.
+The built-in *Default Role Assignment Policy* can be read with the data source, not changed. A policy that is the default is never destroyed: Terraform stops with an error, and a `removed` block with `destroy = false` stops managing it. A policy still assigned to mailboxes cannot be destroyed: Exchange refuses, and the roles the provider removed are given back. Edge Transport servers have no role-based access control.
 
 ## Permissions
 

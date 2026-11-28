@@ -7,8 +7,10 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
@@ -225,5 +227,31 @@ func TestManagementRoleKeepsEntriesEqualToTheParent(t *testing.T) {
 	}
 	if !m.CmdletParameters.Equal(prior.CmdletParameters) {
 		t.Errorf("got %v, want %v", m.CmdletParameters, prior.CmdletParameters)
+	}
+}
+
+// TestManagementRoleParentRefusesPath: the parent is a role name. A path such as
+// "Contoso\Mail Recipients" would never match the leaf name the state keeps,
+// so every plan would replace the role: it is refused at plan time.
+func TestManagementRoleParentRefusesPath(t *testing.T) {
+	var resp resource.SchemaResponse
+	NewManagementRoleResource().Schema(context.Background(), resource.SchemaRequest{}, &resp)
+	parent := resp.Schema.Attributes["parent"].(schema.StringAttribute)
+	for value, refused := range map[string]bool{
+		"Mail Recipients":         false,
+		"mail recipients":         false,
+		`Contoso\Mail Recipients`: true,
+		`\Mail Recipients`:        true,
+	} {
+		var diags diag.Diagnostics
+		for _, v := range parent.Validators {
+			var vr validator.StringResponse
+			v.ValidateString(context.Background(), validator.StringRequest{
+				Path: path.Root("parent"), ConfigValue: types.StringValue(value)}, &vr)
+			diags.Append(vr.Diagnostics...)
+		}
+		if diags.HasError() != refused {
+			t.Errorf("parent %q: refused %v, want %v (%v)", value, diags.HasError(), refused, diags)
+		}
 	}
 }

@@ -445,6 +445,7 @@ function global:Start-Sleep { param([int]$Seconds) }
 if (-not (Get-Variable -Scope Global -Name Assignments -ErrorAction SilentlyContinue)) {
     $global:Calls = [System.Collections.Generic.List[string]]::new()
     $global:Lag = 0
+    $global:FailSet = $false
     function global:New-StubAssignment($Name, $Role, $Group, $Type, $Delegation) {
         [pscustomobject]@{ Name = $Name; Role = $Role; RoleAssigneeName = $Group; RoleAssigneeType = $Type
             RoleAssignmentDelegationType = $Delegation; CustomRecipientWriteScope = ""; CustomConfigWriteScope = ""
@@ -514,6 +515,7 @@ function global:New-ManagementRoleAssignment { param($Role, $SecurityGroup, $Nam
 function global:Set-ManagementRoleAssignment { param($Identity, $Enabled, $CustomRecipientWriteScope, $ExclusiveRecipientWriteScope,
         $RecipientOrganizationalUnitScope, $RecipientRelativeWriteScope, $CustomConfigWriteScope, $ExclusiveConfigWriteScope)
     Format-StubCall "Set" $PSBoundParameters
+    if ($global:FailSet) { throw "The operation couldn't be performed: Set-ManagementRoleAssignment failed on 'DC01.contoso.com'." }
     $a = $global:Assignments[$Identity]
     if ($PSBoundParameters.ContainsKey("Enabled")) { $a.Enabled = [bool]$Enabled }
     Set-StubScopes $a $PSBoundParameters
@@ -638,6 +640,22 @@ Step "missing" management_role_assignment.ps1 Get "Nope" $null
 	)
 }
 
+// An assignment created disabled is made in two calls. When the second one
+// fails, the first would stay enabled and outside the state: the next apply
+// would fail on the duplicate name. The script removes it.
+func TestAssignmentCreateDisabledRemovesOnFailure(t *testing.T) {
+	out := runAssignmentScripts(t, `
+$global:FailSet = $true
+Step "create" management_role_assignment.ps1 Create "" @{ Role = "Databases"; RoleGroup = "Paris Helpdesk"; Enabled = $false }
+"left: " + $global:Assignments.Contains("Databases-Paris Helpdesk")
+`)
+	expectLines(t, out,
+		"ManagementRoleAssignment Create failed: The operation couldn't be performed: Set-ManagementRoleAssignment failed",
+		"create calls: New Role=Databases SecurityGroup=Paris Helpdesk; Set Enabled=False; Remove Databases-Paris Helpdesk\n",
+		"left: False",
+	)
+}
+
 // A role group created in the same run may not be on the domain controller
 // Exchange reads from yet: the script waits for it.
 func TestAssignmentCreateWaitsForTheRoleGroup(t *testing.T) {
@@ -678,6 +696,8 @@ $BridgeNoConfirm = @{ Confirm = $false }
 function global:Start-Sleep { param([int]$Seconds) }
 if (-not (Get-Variable -Scope Global -Name Policies -ErrorAction SilentlyContinue)) {
     $global:Calls = [System.Collections.Generic.List[string]]::new()
+    $global:FailRemovePolicy = $false
+    $global:FailNewAssignment = ""
     $global:Policies = [ordered]@{}
     $global:Assignments = [ordered]@{}
     function global:Add-StubPolicy($Name, $IsDefault, $Slash, [string[]]$Roles) {
@@ -722,6 +742,7 @@ function global:Remove-RoleAssignmentPolicy { param($Identity, $Confirm)
     if (@($global:Assignments.Values | Where-Object { $_.RoleAssigneeName -eq $Identity }).Count -gt 0) {
         throw "The role assignment policy $Identity can't be removed: it must have at least one role assignment removed first."
     }
+    if ($global:FailRemovePolicy) { throw "The role assignment policy $Identity can't be removed because it is assigned to mailboxes." }
     $global:Calls.Add("RemovePolicy $Identity")
     $global:Policies.Remove($Identity)
 }
@@ -730,6 +751,7 @@ function global:Get-ManagementRoleAssignment { param($RoleAssignee, $Role, $Resu
 }
 function global:New-ManagementRoleAssignment { param($Policy, $Role)
     Format-StubCall "NewAssignment" $PSBoundParameters
+    if ($global:FailNewAssignment -eq $Role) { throw "New-ManagementRoleAssignment failed for $Role." }
     Add-StubAssignment $Policy $Role
 }
 function global:Remove-ManagementRoleAssignment { param($Identity, $Confirm)
@@ -800,6 +822,27 @@ Step "gone" role_assignment_policy.ps1 Delete "Nope" $null
 		"delete: {}",
 		"delete calls: RemoveAssignment MyBaseOptions-Paris Users; RemoveAssignment MyContactInformation-Paris Users; RemovePolicy Paris Users\n",
 		"gone: {}", "gone calls: \n",
+	)
+}
+
+// Exchange refuses to remove a policy that mailboxes still use, after the
+// script took its roles away: the roles are given back, so the users of the
+// policy keep their end-user rights, and Exchange's message is the error. A
+// restore that fails too puts both messages in the error.
+func TestPolicyDeleteRestoresRolesOnFailure(t *testing.T) {
+	out := runPolicyScripts(t, `
+$global:FailRemovePolicy = $true
+Step "restore" role_assignment_policy.ps1 Delete "Paris Users" $null
+"assignments: " + (@($global:Assignments.Keys | Where-Object { $_ -like "*-Paris Users" } | Sort-Object) -join ",")
+$global:FailNewAssignment = "MyContactInformation"
+Step "both" role_assignment_policy.ps1 Delete "Paris Users" $null
+`)
+	expectLines(t, out,
+		"RoleAssignmentPolicy Delete failed: The role assignment policy Paris Users can't be removed because it is assigned to mailboxes.",
+		"restore calls: RemoveAssignment MyBaseOptions-Paris Users; RemoveAssignment MyContactInformation-Paris Users; "+
+			"NewAssignment Policy=Paris Users Role=MyBaseOptions; NewAssignment Policy=Paris Users Role=MyContactInformation\n",
+		"assignments: MyBaseOptions-Paris Users,MyContactInformation-Paris Users",
+		"New-ManagementRoleAssignment failed for MyContactInformation.",
 	)
 }
 

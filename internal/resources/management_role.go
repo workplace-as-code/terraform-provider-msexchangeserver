@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -85,7 +86,8 @@ func (r *managementRoleResource) Schema(_ context.Context, _ resource.SchemaRequ
 				Required: true,
 				MarkdownDescription: "Role the custom role is copied from, for example `Mail Recipients`: a built-in role or " +
 					"another custom role. Changing it creates a new role.",
-				Validators:    []validator.String{stringvalidator.LengthAtLeast(1)},
+				Validators: []validator.String{stringvalidator.LengthAtLeast(1),
+					stringvalidator.RegexMatches(regexp.MustCompile(`^[^\\]*$`), "must be a role name, not a path with a backslash")},
 				PlanModifiers: []planmodifier.String{caseInsensitive(), stringplanmodifier.RequiresReplace()},
 			},
 			"description": schema.StringAttribute{

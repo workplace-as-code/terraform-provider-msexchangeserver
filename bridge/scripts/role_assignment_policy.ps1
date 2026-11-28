@@ -131,13 +131,26 @@ try {
                     exit 1
                 }
                 Assert-BridgeCustomPolicy $p
+                $removed = [System.Collections.Generic.List[string]]::new()
                 foreach ($a in (Get-BridgePolicyAssignments)) {
+                    $role = @("$(Get-BridgeProp $a 'Role' '')" -split '\\' | Where-Object { $_ })[-1]
                     Invoke-BridgeRetry { Remove-ManagementRoleAssignment -Identity ([string]$a.Name) @BridgeNoConfirm }
+                    $removed.Add($role)
                 }
                 try {
                     Remove-RoleAssignmentPolicy -Identity $Identity @BridgeNoConfirm
                 } catch {
-                    if (-not (Test-BridgeNotFound $_.Exception.Message)) { throw }
+                    if (-not (Test-BridgeNotFound $_.Exception.Message)) {
+                        # Exchange refuses a policy that mailboxes still use:
+                        # give back the roles taken away, so its users keep
+                        # their end-user rights.
+                        $failure = $_.Exception.Message
+                        foreach ($role in $removed) {
+                            try { Invoke-BridgeRetry -Create { New-ManagementRoleAssignment -Policy $Identity -Role $role | Out-Null } }
+                            catch { $failure += " The role '$role' could not be given back: $($_.Exception.Message)" }
+                        }
+                        throw $failure
+                    }
                 }
             }
             "{}"
