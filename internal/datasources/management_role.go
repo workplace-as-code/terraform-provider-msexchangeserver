@@ -79,7 +79,14 @@ func (d *managementRoleDataSource) Read(ctx context.Context, req datasource.Read
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	output, err := d.client.RunScript(ctx, "management_role_info.ps1", map[string]string{"Name": config.Name.ValueString()})
+	// A role created earlier in the same apply may not be on the session's
+	// domain controller yet: read again (client.WaitUntilFound).
+	var output []byte
+	var err error
+	client.WaitUntilFound(ctx, func() bool {
+		output, err = d.client.RunScript(ctx, "management_role_info.ps1", map[string]string{"Name": config.Name.ValueString()})
+		return err != nil || !client.IsNotFound(output)
+	})
 	if err != nil {
 		resp.Diagnostics.AddError("Failed to read management role", err.Error())
 		return

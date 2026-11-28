@@ -12,6 +12,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
+
+	"github.com/workplace-as-code/terraform-provider-msexchangeserver/internal/client"
 )
 
 // Data sources built from resources
@@ -155,16 +157,20 @@ func (d *resourceDataSource) Read(ctx context.Context, req datasource.ReadReques
 	}
 
 	// The same steps as an import: an empty state with the import ID, then Read.
+	// An object not found yet is read again (client.WaitUntilFound).
 	rs := d.resourceSchema(ctx)
-	empty := tfsdk.State{Schema: rs, Raw: tftypes.NewValue(rs.Type().TerraformType(ctx), nil)}
-	imported := resource.ImportStateResponse{State: empty}
-	importer.ImportState(ctx, resource.ImportStateRequest{ID: name.ValueString()}, &imported)
-	resp.Diagnostics.Append(imported.Diagnostics...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	read := resource.ReadResponse{State: imported.State}
-	d.resource.Read(ctx, resource.ReadRequest{State: imported.State}, &read)
+	var read resource.ReadResponse
+	client.WaitUntilFound(ctx, func() bool {
+		empty := tfsdk.State{Schema: rs, Raw: tftypes.NewValue(rs.Type().TerraformType(ctx), nil)}
+		imported := resource.ImportStateResponse{State: empty}
+		importer.ImportState(ctx, resource.ImportStateRequest{ID: name.ValueString()}, &imported)
+		read = resource.ReadResponse{State: imported.State, Diagnostics: imported.Diagnostics}
+		if imported.Diagnostics.HasError() {
+			return true
+		}
+		d.resource.Read(ctx, resource.ReadRequest{State: imported.State}, &read)
+		return read.Diagnostics.HasError() || !read.State.Raw.IsNull()
+	})
 	resp.Diagnostics.Append(read.Diagnostics...)
 	if resp.Diagnostics.HasError() {
 		return
