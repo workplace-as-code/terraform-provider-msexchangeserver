@@ -20,6 +20,16 @@ variable "exchange_server" {
   type        = string
 }
 
+variable "test_domain" {
+  description = "DNS name of the Active Directory domain of the tested server, for the recipient root of a scope. Set by run.ps1."
+  type        = string
+}
+
+variable "builtin_assignment" {
+  description = "Name of a regular role assignment of the Organization Management role group, read by a data source. Set by run.ps1."
+  type        = string
+}
+
 variable "test_database" {
   description = "A mailbox database of the tested server, adopted by the test. Set by run.ps1."
   type        = string
@@ -458,6 +468,107 @@ import {
 resource "msexchangeserver_offline_address_book" "original" {
   name       = var.original_default_oab
   is_default = var.restore ? true : null
+}
+
+# ---------------------------------------------------------------------------
+# Exchange RBAC: one management scope per family (so that each filter changes)
+# and a custom role group. The recipient root moves between two containers that
+# exist in every domain. The scopes and the group are used by the role
+# assignments of the next sections; built-in role groups are only read, by the
+# data sources.
+# ---------------------------------------------------------------------------
+
+resource "msexchangeserver_management_scope" "recipients" {
+  name                         = "TF-CI-Scope-Recipients"
+  recipient_restriction_filter = local.updated ? "CustomAttribute15 -eq 'TF-CI' -and Department -eq 'TF-CI'" : "CustomAttribute15 -eq 'TF-CI'"
+  recipient_root               = local.updated ? "${var.test_domain}/Computers" : "${var.test_domain}/Users"
+}
+
+resource "msexchangeserver_management_scope" "servers" {
+  name                      = "TF-CI-Scope-Servers"
+  server_restriction_filter = local.updated ? "Name -eq '${local.server_name}' -or Name -like 'TF-CI-None*'" : "Name -eq '${local.server_name}'"
+}
+
+resource "msexchangeserver_management_scope" "databases" {
+  name                        = "TF-CI-Scope-Databases"
+  database_restriction_filter = local.updated ? "Name -like 'TF-CI*' -or Name -like 'TF-CI-Other*'" : "Name -like 'TF-CI*'"
+}
+
+resource "msexchangeserver_role_group" "test" {
+  name         = "TF-CI-RoleGroup"
+  display_name = local.updated ? "TF-CI RoleGroup updated" : "TF-CI RoleGroup"
+  description  = local.updated ? "[TF-CI-TEST] updated" : "[TF-CI-TEST] created"
+}
+
+# A custom role derived from a role the CI account has a delegating assignment of
+# (see tools/new_role_group.ps1 -DelegatingRoles). The update phase keeps one more
+# cmdlet and restricts the parameters of another. The description is only written
+# at creation (Exchange has no Set-ManagementRole), so it never changes.
+resource "msexchangeserver_management_role" "test" {
+  name        = "TF-CI-Role"
+  parent      = "Mail Recipients"
+  description = "[TF-CI-TEST] role"
+  cmdlets     = local.updated ? ["Get-Recipient", "Get-User"] : ["Get-Recipient"]
+  cmdlet_parameters = {
+    "Get-Recipient" = local.updated ? ["Identity", "ResultSize"] : ["Identity", "ResultSize", "Anr"]
+  }
+}
+
+# Two exclusive scopes, whose filters match nothing in the organization: an
+# exclusive scope is attached to the assignments below, and must never lock the
+# CI account or the administrators out of a real recipient or server.
+resource "msexchangeserver_management_scope" "recipients_exclusive" {
+  name                         = "TF-CI-Scope-RecipientsExclusive"
+  recipient_restriction_filter = "CustomAttribute14 -eq 'TF-CI'"
+  exclusive                    = true
+}
+
+resource "msexchangeserver_management_scope" "servers_exclusive" {
+  name                      = "TF-CI-Scope-ServersExclusive"
+  server_restriction_filter = "Name -like 'TF-CI-Exclusive*'"
+  exclusive                 = true
+}
+
+# Role assignments of the test role group. The update phase swaps the kind of
+# scope of each one, which changes both attributes in place, and disables the
+# first one. The roles are the ones the CI account has a delegating assignment
+# of (tools/new_role_group.ps1 -DelegatingRoles) or made itself.
+resource "msexchangeserver_management_role_assignment" "recipients" {
+  name       = "TF-CI-Assign-Recipients"
+  role       = msexchangeserver_management_role.test.name
+  role_group = msexchangeserver_role_group.test.name
+
+  custom_recipient_write_scope        = local.updated ? null : msexchangeserver_management_scope.recipients.name
+  recipient_organizational_unit_scope = local.updated ? "${var.test_domain}/Users" : null
+  enabled                             = local.updated ? false : true
+}
+
+resource "msexchangeserver_management_role_assignment" "config" {
+  name       = "TF-CI-Assign-Config"
+  role       = "Databases"
+  role_group = msexchangeserver_role_group.test.name
+
+  custom_config_write_scope    = local.updated ? null : msexchangeserver_management_scope.servers.name
+  exclusive_config_write_scope = local.updated ? msexchangeserver_management_scope.servers_exclusive.name : null
+}
+
+resource "msexchangeserver_management_role_assignment" "exclusive" {
+  name       = "TF-CI-Assign-Exclusive"
+  role       = "Mail Recipients"
+  role_group = msexchangeserver_role_group.test.name
+
+  exclusive_recipient_write_scope = local.updated ? null : msexchangeserver_management_scope.recipients_exclusive.name
+  recipient_relative_write_scope  = local.updated ? "Organization" : null
+}
+
+# A role assignment policy with end-user roles the CI account has a delegating assignment
+# of (tools/new_role_group.ps1 -DelegatingRoles). The update phase swaps its role, which
+# adds one assignment and removes the other. It is never made the default policy, and
+# nothing is assigned to a mailbox.
+resource "msexchangeserver_role_assignment_policy" "test" {
+  name        = "TF-CI-Policy"
+  description = local.updated ? "[TF-CI-TEST] updated" : "[TF-CI-TEST] created"
+  roles       = local.updated ? ["MyContactInformation"] : ["MyBaseOptions"]
 }
 
 # ---------------------------------------------------------------------------

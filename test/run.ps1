@@ -109,6 +109,17 @@ $Created = [ordered]@{
     "msexchangeserver_global_address_list.test"     = "TF-CI-GAL"
     "msexchangeserver_offline_address_book.test"    = "TF-CI-OAB"
     "msexchangeserver_address_book_policy.test"     = "TF-CI-ABP"
+    "msexchangeserver_management_scope.recipients"  = "TF-CI-Scope-Recipients"
+    "msexchangeserver_management_scope.servers"     = "TF-CI-Scope-Servers"
+    "msexchangeserver_management_scope.databases"   = "TF-CI-Scope-Databases"
+    "msexchangeserver_role_group.test"              = "TF-CI-RoleGroup"
+    "msexchangeserver_management_role.test"         = "TF-CI-Role"
+    "msexchangeserver_management_scope.recipients_exclusive" = "TF-CI-Scope-RecipientsExclusive"
+    "msexchangeserver_management_scope.servers_exclusive"    = "TF-CI-Scope-ServersExclusive"
+    "msexchangeserver_management_role_assignment.recipients" = "TF-CI-Assign-Recipients"
+    "msexchangeserver_management_role_assignment.config"     = "TF-CI-Assign-Config"
+    "msexchangeserver_management_role_assignment.exclusive"  = "TF-CI-Assign-Exclusive"
+    "msexchangeserver_role_assignment_policy.test"           = "TF-CI-Policy"
 }
 # Organization-wide objects imported by main.tf and never destroyed.
 $Keep = @("msexchangeserver_organization_config.this", "msexchangeserver_transport_config.this",
@@ -135,6 +146,7 @@ $RestoreTargets = @("-target=msexchangeserver_oab_virtual_directory.test", "-tar
     "-target=msexchangeserver_exchange_certificate_services.original_iis",
     "-target=msexchangeserver_exchange_certificate_services.original_smtp", "-var", "restore=true")
 $restorePending = $false
+$originalPolicy = $null
 # Resource types listed by terraform query.
 $ListTypes = @("accepted_domain", "remote_domain", "transport_rule", "owa_mailbox_policy",
     "mobile_device_mailbox_policy", "email_address_policy", "retention_policy",
@@ -143,7 +155,8 @@ $ListTypes = @("accepted_domain", "remote_domain", "transport_rule", "owa_mailbo
     "outlook_anywhere", "client_access_service", "mailbox_database", "send_connector", "receive_connector", "exchange_certificate",
     "exchange_certificate_services", "transport_service", "frontend_transport_service", "pop_settings", "imap_settings",
     "admin_audit_log_config", "journal_rule", "activesync_organization_settings", "activesync_device_access_rule",
-    "authentication_policy", "address_list", "global_address_list", "offline_address_book", "address_book_policy")
+    "authentication_policy", "address_list", "global_address_list", "offline_address_book", "address_book_policy",
+    "management_scope", "role_group", "management_role", "management_role_assignment", "role_assignment_policy")
 
 function Write-Log([string[]]$Lines) { if ($Lines.Count -gt 0) { Add-Content -Path $Log -Value $Lines -Encoding UTF8 } }
 function Write-Step([string]$Message) { Write-Host ""; Write-Host "==> $Message" -ForegroundColor Yellow; Write-Log "", "==> $Message" }
@@ -153,6 +166,20 @@ function Stop-Test([string]$Message) {
     Write-Host "  FAIL $Message" -ForegroundColor Red
     Write-Log "  FAIL $Message"
     throw $Message
+}
+
+# Get-DefaultPolicyState returns the default role assignment policy: its name and
+# its roles (leaf names, sorted), or $null when none is the default. The suite
+# records it at the start and compares it at the end: a difference means a test
+# changed the default policy or its roles. Plain cmdlet call (NoLanguage mode),
+# the result is processed here.
+function Get-DefaultPolicyState($Session) {
+    $policies = @(Invoke-Command -Session $Session -ScriptBlock { Get-RoleAssignmentPolicy } |
+        Select-Object Name, IsDefault, AssignedRoles)
+    $default = @($policies | Where-Object { "$($_.IsDefault)" -eq "True" }) | Select-Object -First 1
+    if ($null -eq $default) { return $null }
+    $roles = @(@($default.AssignedRoles) | ForEach-Object { ([string]$_) -replace '^.*\\', '' } | Sort-Object)
+    return "$($default.Name) [$($roles -join ', ')]"
 }
 
 # Invoke-Tf runs terraform with the given arguments and returns its exit code
@@ -336,6 +363,10 @@ try {
         $certificates = @(Invoke-Command -Session $session -ScriptBlock { Get-ExchangeCertificate | Select-Object Thumbprint, Services, Subject, IsSelfSigned })
         $transport = @(Invoke-Command -Session $session -ScriptBlock { Get-TransportService | Select-Object Name, InternalTransportCertificateThumbprint })
         $oabs = @(Invoke-Command -Session $session -ScriptBlock { Get-OfflineAddressBook | Select-Object Name, IsDefault })
+        # An assignment of a built-in role group, read by a data source.
+        $orgAssignments = @(Invoke-Command -Session $session -ScriptBlock { Get-ManagementRoleAssignment -RoleAssignee "Organization Management" } |
+            Select-Object Name, RoleAssignmentDelegationType)
+        $originalPolicy = Get-DefaultPolicyState $session
         # Only to show the version: the provider's role group has no Get-ExchangeServer.
         $servers = @(try { Invoke-Command -Session $session -ScriptBlock { Get-ExchangeServer } -ErrorAction Stop } catch { })
         # The cmdlets the account can run, for the preflight below.
@@ -391,6 +422,13 @@ try {
     $originalOab = @($oabs | Where-Object { "$($_.IsDefault)" -eq "True" -and "$($_.Name)" -ne "TF-CI-OAB" }) | Select-Object -First 1
     if ($null -eq $originalOab) { Stop-Test "No default offline address book found besides TF-CI-OAB: make the original one the default first" }
     Write-Pass "Default offline address book: $($originalOab.Name)"
+    # The default role assignment policy and its roles, which the RBAC objects must
+    # never change: checked again in the finally block, also when a phase fails.
+    if ($null -eq $originalPolicy) { Stop-Test "No default role assignment policy found: the suite cannot check that it leaves it alone" }
+    Write-Pass "Default role assignment policy: $originalPolicy"
+    $builtinAssignment = @($orgAssignments | Where-Object { "$($_.RoleAssignmentDelegationType)" -eq "Regular" }) | Select-Object -First 1
+    if ($null -eq $builtinAssignment) { Stop-Test "No regular role assignment of Organization Management found" }
+    Write-Pass "Role assignment of Organization Management read by a data source: $($builtinAssignment.Name)"
     # The HTTPS certificate of the server, which the update phase replaces with
     # the test one: the Exchange servers' self-signed certificate is enabled for
     # IIS too, for the back-end site, so prefer one issued by a CA.
@@ -434,6 +472,8 @@ try {
     $env:TF_VAR_default_domain = "$($default.Name)"
     $env:TF_VAR_test_remote_mailbox = $RemoteMailbox
     $env:TF_VAR_exchange_server = $Server
+    # The AD domain of the server, for the recipient root of the test scope (its DNS suffix).
+    $env:TF_VAR_test_domain = ($Server -split '\.', 2)[1]
     $env:TF_VAR_test_database = "$($database.Name)"
     $env:TF_VAR_test_database_retention_days = "$retentionDays"
     $env:TF_VAR_test_certificate = $testCertificate
@@ -443,6 +483,7 @@ try {
     $env:TF_VAR_original_iis_certificate = "$($originalIis.Thumbprint)"
     $env:TF_VAR_original_smtp_certificate = $originalSmtp
     $env:TF_VAR_original_default_oab = "$($originalOab.Name)"
+    $env:TF_VAR_builtin_assignment = "$($builtinAssignment.Name)"
     if ($OneShot) { $env:EXCHANGE_BRIDGE_MODE = "oneshot" } else { Remove-Item Env:EXCHANGE_BRIDGE_MODE -ErrorAction SilentlyContinue }
     if ($DebugLog) { $env:TF_LOG = "DEBUG"; $env:TF_LOG_PATH = Join-Path $PSScriptRoot "terraform-debug-$stamp.log" }
     Write-Pass "Development override for the provider: $tfrc"
@@ -559,7 +600,9 @@ try {
     Assert-Tf (Invoke-Tf apply -auto-approve -no-color -var phase=update "-target=msexchangeserver_email_address_policy.test") "Recording apply_to_recipients after import"
     # An imported filter holds Exchange's text, with parentheses: the first apply
     # writes the same filter in the configured form.
-    $filters = @("address_list.test", "address_list.child", "address_list.rooms", "global_address_list.test") |
+    $filters = @("address_list.test", "address_list.child", "address_list.rooms", "global_address_list.test",
+        "management_scope.recipients", "management_scope.servers", "management_scope.databases",
+        "management_scope.recipients_exclusive", "management_scope.servers_exclusive") |
         ForEach-Object { "-target=msexchangeserver_$_" }
     Assert-Tf (Invoke-Tf apply -auto-approve -no-color -var phase=update @filters) "Recording the filters after import"
     Assert-NoChanges "Drift check after import" @("-var", "phase=update")
@@ -640,4 +683,20 @@ try {
     Remove-Item Env:EXCHANGE_PASSWORD, Env:EXCHANGE_AUTH_METHOD -ErrorAction SilentlyContinue
     Write-Host ""
     Write-Host "Log: $Log"
+    # The default role assignment policy must be the same, with the same roles
+    # (also when a phase failed). A difference fails the suite, whatever else happened.
+    if ($null -ne $originalPolicy) {
+        $policyNow = $null
+        $policyError = ""
+        try {
+            $checkSession = New-PSSession -ConfigurationName Microsoft.Exchange -ConnectionUri "${scheme}://$Server/PowerShell/" @credential
+            try { $policyNow = Get-DefaultPolicyState $checkSession } finally { Remove-PSSession $checkSession }
+        } catch {
+            $policyError = " (could not read it: $($_.Exception.Message))"
+        }
+        if ($policyNow -ne $originalPolicy) {
+            Stop-Test "The default role assignment policy changed during the run$policyError. Before: $originalPolicy. After: $policyNow"
+        }
+        Write-Pass "Default role assignment policy unchanged: $policyNow"
+    }
 }

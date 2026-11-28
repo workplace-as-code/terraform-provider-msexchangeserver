@@ -1,0 +1,1 @@
+terraform import msexchangeserver_management_role_assignment.paris_helpdesk "Paris Phones"

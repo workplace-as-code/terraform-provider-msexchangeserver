@@ -80,6 +80,24 @@ The script first checks with Exchange that these roles contain every cmdlet of t
 
 Then remove the write account from Organization Management or any other role group that grants more. Run the script again after upgrading the provider: it adds the roles a new version needs to the existing group, and lists the roles of the group that are not in the list above: `-Apply -RemoveExtraRoles` removes them.
 
+**Exchange RBAC resources**
+
+`msexchangeserver_management_scope`, `msexchangeserver_management_role`, `msexchangeserver_role_group`, `msexchangeserver_management_role_assignment` and `msexchangeserver_role_assignment_policy` need the built-in **Role Management** role, which the script only grants with `-IncludeRoleManagement`. `-DelegatingRoles` gives the group a delegating assignment of each role it hands out, and the account running the script needs a delegating assignment of each of them:
+
+```powershell
+.\tools\new_role_group.ps1 -Member CONTOSO\svc-tf-exch-write `
+  -IncludeRoleManagement -DelegatingRoles "Mail Recipients","MyBaseOptions" -Apply
+```
+
+- To derive a custom role, the account needs a delegating assignment of the parent role or of one of its parents.
+- To assign a role to a role group or to a role assignment policy, it needs a delegating assignment of that role or of its parent role.
+- The data sources and `terraform query` of these resources only need the read roles above.
+
+Limitations:
+
+- Role Management lets the account change the members of any role group, Organization Management included.
+- The account can only assign the roles it has a delegating assignment of; by default, only Organization Management has them.
+
 **Organization Management**
 
 Simpler, but broader: the account can run every Exchange cmdlet, including recipient, server and database management.

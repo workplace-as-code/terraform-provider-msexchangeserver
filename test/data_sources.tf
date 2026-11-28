@@ -199,3 +199,116 @@ data "msexchangeserver_address_list" "child" {
     }
   }
 }
+
+data "msexchangeserver_management_scope" "recipients" {
+  name       = msexchangeserver_management_scope.recipients.name
+  depends_on = [msexchangeserver_management_scope.recipients]
+
+  lifecycle {
+    postcondition {
+      condition     = self.recipient_restriction_filter != "" && self.server_restriction_filter == ""
+      error_message = "The data source did not read the recipient filter of the scope."
+    }
+  }
+}
+
+data "msexchangeserver_management_scope" "servers" {
+  name       = msexchangeserver_management_scope.servers.name
+  depends_on = [msexchangeserver_management_scope.servers]
+
+  lifecycle {
+    postcondition {
+      condition     = self.server_restriction_filter != "" && self.recipient_restriction_filter == ""
+      error_message = "The data source did not read the server filter of the scope."
+    }
+  }
+}
+
+data "msexchangeserver_role_group" "test" {
+  name       = msexchangeserver_role_group.test.name
+  depends_on = [msexchangeserver_role_group.test]
+
+  lifecycle {
+    postcondition {
+      condition     = self.id == msexchangeserver_role_group.test.id
+      error_message = "The data source read another object than the test one."
+    }
+  }
+}
+
+# A built-in role group is read, never managed (and never imported by run.ps1).
+data "msexchangeserver_role_group" "organization_management" {
+  name = "Organization Management"
+}
+
+data "msexchangeserver_management_role" "test" {
+  name       = msexchangeserver_management_role.test.name
+  depends_on = [msexchangeserver_management_role.test]
+
+  lifecycle {
+    postcondition {
+      condition     = !self.built_in && self.parent == "Mail Recipients" && contains(self.cmdlets, "Get-Recipient")
+      error_message = "The data source did not read the custom role: its parent or its cmdlets."
+    }
+  }
+}
+
+# A built-in role is read, never managed (and never imported by run.ps1).
+data "msexchangeserver_management_role" "mail_recipients" {
+  name = "Mail Recipients"
+
+  lifecycle {
+    postcondition {
+      condition     = self.built_in && self.parent == "" && contains(self.cmdlets, "Get-Mailbox")
+      error_message = "The data source did not read the built-in role Mail Recipients."
+    }
+  }
+}
+
+data "msexchangeserver_management_role_assignment" "test" {
+  name       = msexchangeserver_management_role_assignment.recipients.name
+  depends_on = [msexchangeserver_management_role_assignment.recipients]
+
+  lifecycle {
+    postcondition {
+      condition     = self.role == "TF-CI-Role" && self.role_group == "TF-CI-RoleGroup"
+      error_message = "The data source did not read the test assignment: its role or its role group."
+    }
+  }
+}
+
+# An assignment of a built-in role group is read, never managed (and never imported by run.ps1).
+data "msexchangeserver_management_role_assignment" "organization_management" {
+  name = var.builtin_assignment
+
+  lifecycle {
+    postcondition {
+      condition     = self.role_group == "Organization Management"
+      error_message = "The data source did not read the assignment of Organization Management."
+    }
+  }
+}
+
+data "msexchangeserver_role_assignment_policy" "test" {
+  name       = msexchangeserver_role_assignment_policy.test.name
+  depends_on = [msexchangeserver_role_assignment_policy.test]
+
+  lifecycle {
+    postcondition {
+      condition     = length(self.roles) == 1
+      error_message = "The data source did not read the roles of the test policy."
+    }
+  }
+}
+
+# The built-in policy is read, never managed (and never imported by run.ps1).
+data "msexchangeserver_role_assignment_policy" "default" {
+  name = "Default Role Assignment Policy"
+
+  lifecycle {
+    postcondition {
+      condition     = length(self.roles) > 0
+      error_message = "The data source did not read the roles of the default role assignment policy."
+    }
+  }
+}

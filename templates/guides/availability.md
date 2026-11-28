@@ -44,6 +44,18 @@ See the [Authentication guide](https://registry.terraform.io/providers/workplace
 | [`msexchangeserver_address_book_policy`](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/resources/address_book_policy) | Assigning the policy to mailboxes is not managed |
 | [`msexchangeserver_authentication_policy`](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/resources/authentication_policy) | Exchange 2019 CU2 and later; the organization default is set on `msexchangeserver_organization_config` |
 
+## Role-based access control
+
+Mailbox servers only: Edge Transport servers have no role-based access control.
+
+| Resource | Notes |
+|---|---|
+| [`msexchangeserver_management_scope`](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/resources/management_scope) | One kind of filter per scope: recipients, servers or databases |
+| [`msexchangeserver_management_role`](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/resources/management_role) | Custom roles derived from a role; built-in roles can be read with the data source, not managed |
+| [`msexchangeserver_management_role_assignment`](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/resources/management_role_assignment) | Custom role groups only; built-in role groups, delegating and policy assignments can be read with the data source, not changed |
+| [`msexchangeserver_role_assignment_policy`](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/resources/role_assignment_policy) | Roles only: assigning the policy to mailboxes and choosing the default policy are not managed; the built-in policy can be read, not changed |
+| [`msexchangeserver_role_group`](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/resources/role_group) | Members and managers are not managed; built-in role groups can be read, not changed |
+
 ## Servers
 
 Objects that exist once per server, and mailbox databases: the resources adopt them by server or database name and never create or remove them. Certificates are the exception: the provider imports and removes them.

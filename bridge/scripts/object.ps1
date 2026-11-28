@@ -36,6 +36,11 @@ $identityArgs = if ($Identity) { @{ Identity = $Identity } } else { @{} }
 # bridge fails and Exchange writes a Watson dump. -Force answers yes, as the
 # configuration asks.
 if ($Noun -eq "AdminAuditLogConfig" -and $splat.Count -gt 0) { $splat["Force"] = $true }
+# Creating an exclusive management scope asks whether to continue, which
+# -Confirm:$false does not answer: the non-interactive bridge fails with a
+# Watson dump on the server. -Force answers yes, as the configuration asks
+# (Set-ManagementScope has no -Exclusive: only the creation gets -Force).
+if ($Noun -eq "ManagementScope" -and $Action -eq "Create" -and $splat["Exclusive"] -eq $true) { $splat["Force"] = $true }
 
 function Read-BridgeObject {
     param([string]$Name = $Identity)

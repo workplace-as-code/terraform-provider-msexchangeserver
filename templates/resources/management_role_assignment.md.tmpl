@@ -1,0 +1,49 @@
+---
+page_title: "{{.Name}} ({{.Type}}) - {{.ProviderName}}"
+subcategory: "Role-based access control"
+description: |-
+{{ .Description | plainmarkdown | trimspace | prefixlines "  " }}
+---
+
+# {{.Name}} ({{.Type}})
+
+{{ .Description | trimspace }}
+
+## Example Usage
+
+{{ tffile .ExampleFile }}
+
+{{ .SchemaMarkdown | trimspace }}
+
+## Scopes
+
+Set at most one recipient scope (`custom_recipient_write_scope`, `exclusive_recipient_write_scope`, `recipient_organizational_unit_scope` or `recipient_relative_write_scope`) and at most one configuration scope (`custom_config_write_scope` or `exclusive_config_write_scope`); a recipient scope and a configuration scope can be combined. Without a recipient scope, the role applies to its built-in scope, `recipient_relative_write_scope` (the whole organization by default). Removing a named scope (custom, exclusive or organizational unit) from the configuration gives the role back its built-in scope; a `recipient_relative_write_scope` that is removed stays as it is.
+
+Only assignments of custom role groups are managed. Assignments of built-in role groups, delegating assignments and assignments of a policy or a user can be read with the data source, not changed. Edge Transport servers have no role-based access control.
+
+## Permissions
+
+The provider's account needs the **Role Management** role, which the **Organization Management** role group includes and the role group created by [`tools/new_role_group.ps1`](https://github.com/workplace-as-code/terraform-provider-msexchangeserver/blob/main/tools/new_role_group.ps1) gets with `-IncludeRoleManagement`. Exchange only lets the account assign a role when it has a delegating assignment of that role or of its parent role: the script grants them with `-DelegatingRoles`. See the [Authentication guide](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/guides/authentication).
+
+## Microsoft documentation
+
+- [`New-ManagementRoleAssignment`](https://learn.microsoft.com/powershell/module/exchangepowershell/new-managementroleassignment?view=exchange-ps)
+- [`Get-ManagementRoleAssignment`](https://learn.microsoft.com/powershell/module/exchangepowershell/get-managementroleassignment?view=exchange-ps)
+- [`Set-ManagementRoleAssignment`](https://learn.microsoft.com/powershell/module/exchangepowershell/set-managementroleassignment?view=exchange-ps)
+- [`Remove-ManagementRoleAssignment`](https://learn.microsoft.com/powershell/module/exchangepowershell/remove-managementroleassignment?view=exchange-ps)
+
+## Import
+
+Import using the assignment name:
+
+{{ tffile .ImportIDConfigFile }}
+
+Or by identity (Terraform 1.12 and later):
+
+{{ tffile .ImportIdentityConfigFile }}
+
+Or with the CLI:
+
+{{ codefile "shell" .ImportFile }}
+
+To import every existing object at once, see [Import an existing organization](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/guides/import_existing).

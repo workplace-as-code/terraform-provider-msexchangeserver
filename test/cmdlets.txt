@@ -1,3 +1,4 @@
+Add-ManagementRoleEntry
 Disable-JournalRule
 Disable-TransportRule
 Enable-ExchangeCertificate
@@ -22,6 +23,10 @@ Get-ImapSettings
 Get-JournalRule
 Get-Mailbox
 Get-MailboxDatabase
+Get-ManagementRole
+Get-ManagementRoleAssignment
+Get-ManagementRoleEntry
+Get-ManagementScope
 Get-MapiVirtualDirectory
 Get-MobileDeviceMailboxPolicy
 Get-OabVirtualDirectory
@@ -36,6 +41,8 @@ Get-RemoteDomain
 Get-RemoteMailbox
 Get-RetentionPolicy
 Get-RetentionPolicyTag
+Get-RoleAssignmentPolicy
+Get-RoleGroup
 Get-SendConnector
 Get-TransportConfig
 Get-TransportRule
@@ -50,6 +57,9 @@ New-AuthenticationPolicy
 New-EmailAddressPolicy
 New-GlobalAddressList
 New-JournalRule
+New-ManagementRole
+New-ManagementRoleAssignment
+New-ManagementScope
 New-MobileDeviceMailboxPolicy
 New-OfflineAddressBook
 New-OwaMailboxPolicy
@@ -57,6 +67,8 @@ New-ReceiveConnector
 New-RemoteDomain
 New-RetentionPolicy
 New-RetentionPolicyTag
+New-RoleAssignmentPolicy
+New-RoleGroup
 New-SendConnector
 New-TransportRule
 Remove-AcceptedDomain
@@ -68,6 +80,10 @@ Remove-EmailAddressPolicy
 Remove-ExchangeCertificate
 Remove-GlobalAddressList
 Remove-JournalRule
+Remove-ManagementRole
+Remove-ManagementRoleAssignment
+Remove-ManagementRoleEntry
+Remove-ManagementScope
 Remove-MobileDeviceMailboxPolicy
 Remove-OfflineAddressBook
 Remove-OwaMailboxPolicy
@@ -75,6 +91,8 @@ Remove-ReceiveConnector
 Remove-RemoteDomain
 Remove-RetentionPolicy
 Remove-RetentionPolicyTag
+Remove-RoleAssignmentPolicy
+Remove-RoleGroup
 Remove-SendConnector
 Remove-TransportRule
 Set-ADServerSettings
@@ -94,6 +112,9 @@ Set-GlobalAddressList
 Set-ImapSettings
 Set-JournalRule
 Set-MailboxDatabase
+Set-ManagementRoleAssignment
+Set-ManagementRoleEntry
+Set-ManagementScope
 Set-MapiVirtualDirectory
 Set-MobileDeviceMailboxPolicy
 Set-OabVirtualDirectory
@@ -107,6 +128,8 @@ Set-ReceiveConnector
 Set-RemoteDomain
 Set-RetentionPolicy
 Set-RetentionPolicyTag
+Set-RoleAssignmentPolicy
+Set-RoleGroup
 Set-SendConnector
 Set-TransportConfig
 Set-TransportRule

@@ -1,0 +1,1 @@
+terraform import msexchangeserver_management_role.paris_recipients_read "Paris Recipients Read"

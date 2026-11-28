@@ -16,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -60,7 +61,7 @@ const (
 // field maps one Terraform attribute to one cmdlet parameter and property.
 type field struct {
 	name       string // Terraform attribute, snake_case
-	param      string // cmdlet parameter and object property
+	param      string // cmdlet parameter and, unless property is set, object property
 	kind       fieldKind
 	desc       string
 	values     []string // enumField only
@@ -76,6 +77,18 @@ type field struct {
 	changedElsewhere bool
 	caseless         bool // stringField compared without regard to case (see caselessAttr)
 	reference        bool // name of another object (see referenceAttr)
+	// property is the object property Get- returns the value in, when it is not
+	// the name of the parameter (a management scope is written with
+	// -RecipientRestrictionFilter and read as RecipientFilter).
+	property string
+}
+
+// readProp is the property the script returns the value in.
+func (f field) readProp() string {
+	if f.property != "" {
+		return f.property
+	}
+	return f.param
 }
 
 // filterAttr is an OPATH recipient filter such as RecipientFilter.
@@ -361,7 +374,11 @@ func (f field) schemaAttribute() schema.Attribute {
 	}
 	switch f.kind {
 	case boolField:
-		return optionalBool(f.desc)
+		a := optionalBool(f.desc)
+		if f.forceNew {
+			a.PlanModifiers = append(a.PlanModifiers, boolplanmodifier.RequiresReplaceIfConfigured())
+		}
+		return a
 	case int64Field, daysField, minutesField, sizeField, limitField:
 		a := optionalInt64(f.desc, f.validators...)
 		if f.forceNew {
@@ -700,7 +717,7 @@ func (r *objectResource) identity(o types.Object) string {
 func (r *objectResource) params(action, identity string, values map[string]any) map[string]string {
 	props := make([]string, 0, len(r.spec.fields))
 	for _, f := range r.spec.fields {
-		props = append(props, f.param)
+		props = append(props, f.readProp())
 	}
 	p := map[string]string{
 		"Action":     action,
@@ -743,7 +760,7 @@ func (r *objectResource) filtersOf(output []byte) map[string]string {
 	filters := map[string]string{}
 	for _, f := range r.spec.fields {
 		if f.kind == filterField {
-			s, _ := api[f.param].(string)
+			s, _ := api[f.readProp()].(string)
 			filters[f.name] = s
 		}
 	}
@@ -848,7 +865,7 @@ func (r *objectResource) fromAPI(prior types.Object, output []byte, recorded map
 	}
 
 	for _, f := range r.spec.fields {
-		raw := api[f.param]
+		raw := api[f.readProp()]
 		switch f.kind {
 		case boolField:
 			b, _ := raw.(bool)

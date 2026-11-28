@@ -1,10 +1,13 @@
 <#
 .SYNOPSIS
+    Checks on a test organization the minimum rights the provider needs; the
+    role model you apply is your choice.
+
+.DESCRIPTION
     Creates the least-privilege Exchange Server role group for the
     workplace-as-code/msexchangeserver Terraform provider and adds the
     provider's write account to it.
 
-.DESCRIPTION
     The role group gets the management roles listed in $ProviderRoles, chosen
     by hand: the narrowest roles that contain the cmdlets the bridge scripts
     run. When the narrowest built-in role grants much more than the provider
@@ -55,9 +58,24 @@
     Create the role group, or add the missing roles to it, and add the
     accounts. Without it, the script only shows what it would do.
 
+.PARAMETER IncludeRoleManagement
+    Also grant the Role Management role, needed by the Exchange RBAC resources
+    (management scopes, roles, role groups, role assignments and role
+    assignment policies). It lets the account add members to any role group:
+    use it only for the pipeline that manages the Exchange delegation.
+
+.PARAMETER DelegatingRoles
+    With -IncludeRoleManagement, the roles the write group may hand out: each
+    one gets a delegating assignment. Exchange requires it to create a custom
+    role from a role (or one of its parents) and to assign a role to a role
+    group or a role assignment policy, for example "Mail Recipients" or
+    "MyBaseOptions". The operator running the script needs a delegating
+    assignment of each of these roles.
+
 .PARAMETER RemoveExtraRoles
     With -Apply, also remove from the existing role groups the roles that are
-    not in $ProviderRoles, $CustomRoles or $ReadCustomRoles. Without it, the script only lists
+    not in $ProviderRoles, $CustomRoles or $ReadCustomRoles. The delegating
+    assignments of -DelegatingRoles are kept. Without it, the script only lists
     them. A custom role that this script created and that nothing else is
     assigned is then deleted: after a rename, the old roles go away.
 
@@ -68,6 +86,12 @@
 
 .EXAMPLE
     .\new_role_group.ps1 -Member CONTOSO\svc-tf-exch-write -ReadMember CONTOSO\svc-tf-exch-read -Apply
+
+.EXAMPLE
+    .\new_role_group.ps1 -Member CONTOSO\svc-tf-exch-write -IncludeRoleManagement -DelegatingRoles "Mail Recipients","MyBaseOptions" -Apply
+
+    Also grants Role Management and the right to hand out two roles, for the
+    Exchange RBAC resources.
 
 .EXAMPLE
     .\new_role_group.ps1 -RoleGroupName RG-EXCH-TERRAFORM -CustomRolePrefix CR-EXCH-TF- -CustomRoleNames @{ Certificates = "CR-EXCH-TF-CERT" }
@@ -83,6 +107,8 @@ param(
     [string]$CustomRolePrefix = "",
     [hashtable]$CustomRoleNames = @{},
     [switch]$Apply,
+    [switch]$IncludeRoleManagement,
+    [string[]]$DelegatingRoles = @(),
     [switch]$RemoveExtraRoles
 )
 
@@ -360,6 +386,44 @@ $ProviderCmdlets = @(
     "Set-WebServicesVirtualDirectory"
 )
 
+# The cmdlets of the Exchange RBAC resources. They are in the Role Management
+# role, which lets the account add members to any role group: they are checked
+# and granted only with -IncludeRoleManagement. Exchange Server has no
+# Set-ManagementRole: a custom role cannot change its description.
+# A unit test fails when this list drifts from the scripts.
+$RoleManagementCmdlets = @(
+    "Add-ManagementRoleEntry",
+    "Get-ManagementRole",
+    "Get-ManagementRoleAssignment",
+    "Get-ManagementRoleEntry",
+    "Get-ManagementScope",
+    "Get-RoleAssignmentPolicy",
+    "Get-RoleGroup",
+    "New-ManagementRole",
+    "New-ManagementRoleAssignment",
+    "New-ManagementScope",
+    "New-RoleAssignmentPolicy",
+    "New-RoleGroup",
+    "Remove-ManagementRole",
+    "Remove-ManagementRoleAssignment",
+    "Remove-ManagementRoleEntry",
+    "Remove-ManagementScope",
+    "Remove-RoleAssignmentPolicy",
+    "Remove-RoleGroup",
+    "Set-ManagementRoleAssignment",
+    "Set-ManagementRoleEntry",
+    "Set-ManagementScope",
+    "Set-RoleAssignmentPolicy",
+    "Set-RoleGroup"
+)
+if ($DelegatingRoles.Count -gt 0 -and -not $IncludeRoleManagement) {
+    throw "-DelegatingRoles needs -IncludeRoleManagement: only the Exchange RBAC resources hand out roles."
+}
+if ($IncludeRoleManagement) {
+    $ProviderRoles = @($ProviderRoles) + "Role Management"
+    $ProviderCmdlets = @($ProviderCmdlets) + $RoleManagementCmdlets
+}
+
 # Find-UncoveredCmdlets returns the cmdlets that none of $Roles contains.
 # $RolesByCmdlet maps each cmdlet to the names of the roles containing it.
 function Find-UncoveredCmdlets {
@@ -378,7 +442,7 @@ if (-not (Get-Command Get-ManagementRole -ErrorAction SilentlyContinue)) {
 }
 
 Write-Host "Checking that the roles contain the $($ProviderCmdlets.Count) cmdlets of the provider..."
-$unknownRoles = @(@($ProviderRoles) + @($AllCustomRoles | ForEach-Object { $_.Parent }) | Where-Object { -not (Get-ManagementRole -Identity $_ -ErrorAction SilentlyContinue) })
+$unknownRoles = @(@($ProviderRoles) + @($DelegatingRoles) + @($AllCustomRoles | ForEach-Object { $_.Parent }) | Where-Object { -not (Get-ManagementRole -Identity $_ -ErrorAction SilentlyContinue) })
 if ($unknownRoles.Count -gt 0) {
     throw "These roles do not exist in this organization: $($unknownRoles -join ', ')"
 }
@@ -446,20 +510,32 @@ foreach ($custom in $AllCustomRoles) {
 # which -RemoveExtraRoles may delete.
 $CustomRoleDescription = "for the workplace-as-code/msexchangeserver Terraform provider"
 
-# Get-ExtraRoles returns the roles of an existing role group that are not in $Roles.
-function Get-ExtraRoles([string]$Group, [string[]]$Roles) {
+# Get-ExtraRoles returns the roles of an existing role group that are not in
+# $Roles nor in $Keep (the roles of -DelegatingRoles, which -RemoveExtraRoles
+# never removes).
+function Get-ExtraRoles([string]$Group, [string[]]$Roles, [string[]]$Keep = @()) {
     if (-not (Get-RoleGroup -Identity $Group -ErrorAction SilentlyContinue)) { return @() }
     $current = @((Get-RoleGroup -Identity $Group).Roles | ForEach-Object { (Get-ManagementRole -Identity $_).Name })
-    @($current | Where-Object { $Roles -notcontains $_ } | Sort-Object)
+    @($current | Where-Object { $Roles -notcontains $_ -and $Keep -notcontains $_ } | Sort-Object)
 }
 $readGroupRoles = @($ReadCustomRoles | ForEach-Object { $_.Role })
-foreach ($check in @(@{ Group = $RoleGroupName; Roles = $groupRoles }, @{ Group = $ReadRoleGroupName; Roles = $readGroupRoles })) {
-    $extra = @(Get-ExtraRoles $check.Group $check.Roles)
+foreach ($check in @(@{ Group = $RoleGroupName; Roles = $groupRoles; Keep = $DelegatingRoles }, @{ Group = $ReadRoleGroupName; Roles = $readGroupRoles; Keep = @() })) {
+    $extra = @(Get-ExtraRoles $check.Group $check.Roles $check.Keep)
     if ($extra.Count -gt 0 -and -not ($Apply -and $RemoveExtraRoles)) {
         Write-Host ""
         Write-Warning ("'$($check.Group)' has roles the provider does not need: $($extra -join ', '). " +
             "Remove them with -Apply -RemoveExtraRoles.")
     }
+}
+
+if ($IncludeRoleManagement) {
+    Write-Host ""
+    $list = if ($DelegatingRoles.Count -gt 0) { $DelegatingRoles -join ", " } else { "none (use -DelegatingRoles)" }
+    Write-Host "Roles '$RoleGroupName' may hand out (delegating assignments): $list"
+} else {
+    Write-Host ""
+    Write-Host ("Role Management is not granted: the Exchange RBAC resources (management scopes, roles, role groups, " +
+        "role assignments and role assignment policies) need -IncludeRoleManagement.")
 }
 
 if (-not $Apply) {
@@ -493,7 +569,7 @@ foreach ($custom in $AllCustomRoles) {
 
 # Sync-RoleGroup creates the role group $Group with $Roles, or adds the
 # missing roles to it; with -RemoveExtraRoles, it also removes the others.
-function Sync-RoleGroup([string]$Group, [string[]]$Roles, [string]$Description) {
+function Sync-RoleGroup([string]$Group, [string[]]$Roles, [string]$Description, [string[]]$Keep = @()) {
     if (-not (Get-RoleGroup -Identity $Group -ErrorAction SilentlyContinue)) {
         New-RoleGroup -Name $Group -Roles $Roles -Description $Description | Out-Null
         Write-Host "Created role group '$Group'."
@@ -505,7 +581,7 @@ function Sync-RoleGroup([string]$Group, [string[]]$Roles, [string]$Description) 
         Write-Host "Added role '$role' to '$Group'."
     }
     if (-not $RemoveExtraRoles) { return }
-    foreach ($role in @(Get-ExtraRoles $Group $Roles)) {
+    foreach ($role in @(Get-ExtraRoles $Group $Roles $Keep)) {
         Get-ManagementRoleAssignment -RoleAssignee $Group -Role $role |
             Where-Object { $_.RoleAssigneeName -eq $Group } |
             Remove-ManagementRoleAssignment -Confirm:$false
@@ -520,7 +596,7 @@ function Sync-RoleGroup([string]$Group, [string[]]$Roles, [string]$Description) 
         }
     }
 }
-Sync-RoleGroup $RoleGroupName $groupRoles "Least-privilege roles for the workplace-as-code/msexchangeserver Terraform provider"
+Sync-RoleGroup $RoleGroupName $groupRoles "Least-privilege roles for the workplace-as-code/msexchangeserver Terraform provider" $DelegatingRoles
 if ($readGroupRoles.Count -gt 0) {
     Sync-RoleGroup $ReadRoleGroupName $readGroupRoles "Read roles for the workplace-as-code/msexchangeserver Terraform provider"
 }
@@ -537,6 +613,23 @@ function Invoke-Replicated([scriptblock]$Action) {
         }
     }
 }
+
+# The roles the write group may hand out: one delegating assignment each. The
+# operator must hold a delegating assignment of the role: Exchange refuses
+# otherwise, and the message says which role.
+function Add-DelegatingAssignment([string]$Role) {
+    $existing = @(Get-ManagementRoleAssignment -RoleAssignee $RoleGroupName -Role $Role -Delegating $true -ErrorAction SilentlyContinue |
+        Where-Object { [string]$_.RoleAssigneeName -eq $RoleGroupName })
+    if ($existing.Count -gt 0) { return }
+    try {
+        Invoke-Replicated { New-ManagementRoleAssignment -SecurityGroup $RoleGroupName -Role $Role -Delegating -ErrorAction Stop | Out-Null }
+    } catch {
+        throw ("Cannot give '$RoleGroupName' a delegating assignment of '$Role'. The account running this script " +
+            "needs a delegating assignment of that role itself. Exchange said: $($_.Exception.Message)")
+    }
+    Write-Host "'$RoleGroupName' can now hand out the role '$Role' (delegating assignment)."
+}
+foreach ($role in $DelegatingRoles) { Add-DelegatingAssignment $role }
 
 # Add-RoleGroupMember fails when the account is already a member.
 function Add-MissingMember([string]$Group, [string]$Account) {
