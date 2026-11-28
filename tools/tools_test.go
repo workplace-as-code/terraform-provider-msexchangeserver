@@ -313,6 +313,14 @@ func TestGuideListsTheProviderRoles(t *testing.T) {
 	if strings.Join(documented, ",") != strings.Join(roles, ",") {
 		t.Errorf("the authentication guide lists %v, the script grants %v", documented, roles)
 	}
+	// The Exchange RBAC resources need Role Management (a switch of the
+	// script, so not in $ProviderRoles) and a delegating assignment of each
+	// role the account hands out.
+	for _, want := range []string{"Role Management", "delegating assignment"} {
+		if !strings.Contains(string(guide), want) {
+			t.Errorf("the authentication guide does not mention %q", want)
+		}
+	}
 }
 
 // TestCustomRolesKeepTheBridgeCmdlets checks each custom role of $CustomRoles:
