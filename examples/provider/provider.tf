@@ -2,7 +2,7 @@ terraform {
   required_providers {
     msexchangeserver = {
       source  = "workplace-as-code/msexchangeserver"
-      version = "~> 0.8"
+      version = "~> 0.9"
     }
   }
 }
