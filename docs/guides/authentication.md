@@ -238,7 +238,7 @@ The Exchange rights are those of the account the runner runs as. To keep `terraf
 
 | Runner | Account | Exchange role group | Runs |
 |---|---|---|---|
-| tag `exchange-read` | `CONTOSO\svc-tf-exch-read` | View-Only Organization Management | `plan` on merge requests, scheduled drift detection |
+| tag `exchange-read` | `CONTOSO\svc-tf-exch-read` | View-Only Organization Management and `terraform-msexchangeserver-read` | `plan` on merge requests, scheduled drift detection |
 | tag `exchange-write` | `CONTOSO\svc-tf-exch-write` | `terraform-msexchangeserver` (see [Permissions](#permissions)) | `apply` only, from the default branch |
 
 Register the write runner as a **protected** runner, so that it only runs jobs of protected branches: a merge request cannot run code under the write account. The pipeline picks the runner by tag:

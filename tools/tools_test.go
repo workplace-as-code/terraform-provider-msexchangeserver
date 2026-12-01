@@ -528,7 +528,8 @@ func TestGuideCoversEveryBridgeCmdlet(t *testing.T) {
 			t.Errorf("the custom roles hold %s but not %s, which the bridge runs", noun(c), c)
 		}
 		if roleManagementNouns[noun(c)] != roleManagement[c] {
-			t.Errorf("%s: the %s row must hold exactly the cmdlets of the RBAC nouns", c, roleManagementRole)
+			t.Errorf("%s: the %s row must hold exactly the cmdlets of the RBAC nouns",
+				c, roleManagementRole)
 		}
 	}
 	if len(uncovered) > 0 {
