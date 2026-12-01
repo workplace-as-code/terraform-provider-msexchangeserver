@@ -136,7 +136,19 @@ try {
                 try {
                     foreach ($a in (Get-BridgePolicyAssignments)) {
                         $role = @("$(Get-BridgeProp $a 'Role' '')" -split '\\' | Where-Object { $_ })[-1]
-                        Invoke-BridgeRetry { Remove-ManagementRoleAssignment -Identity ([string]$a.Name) @BridgeNoConfirm }
+                        # [ref] variables: a plain $tries++ would write a copy in the child scope.
+                        # "Not found" is decided inside the scriptblock: Invoke-BridgeRetry must not
+                        # see it. After a retry, an earlier attempt did the removal.
+                        $tries = [ref]0
+                        $missing = [ref]$null
+                        Invoke-BridgeRetry {
+                            $tries.Value++
+                            try { Remove-ManagementRoleAssignment -Identity ([string]$a.Name) @BridgeNoConfirm } catch {
+                                if (-not (Test-BridgeNotFound $_.Exception.Message)) { throw }
+                                if ($tries.Value -eq 1) { $missing.Value = $_ }
+                            }
+                        }
+                        if ($missing.Value) { throw $missing.Value }
                         $removed.Add($role)
                     }
                     $removingPolicy = $true
