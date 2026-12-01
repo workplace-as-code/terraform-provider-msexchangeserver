@@ -500,10 +500,10 @@ resource "msexchangeserver_role_group" "test" {
   description  = local.updated ? "[TF-CI-TEST] updated" : "[TF-CI-TEST] created"
 }
 
-# A custom role derived from a role the CI account has a delegating assignment of
-# (see tools/new_role_group.ps1 -DelegatingRoles). The update phase keeps one more
-# cmdlet and restricts the parameters of another. The description is only written
-# at creation (Exchange has no Set-ManagementRole), so it never changes.
+# A custom role derived from Mail Recipients: it needs a delegating assignment of
+# the role. The update phase keeps one more cmdlet and restricts the parameters of
+# another. The description is only written at creation (Exchange has no
+# Set-ManagementRole), so it never changes.
 resource "msexchangeserver_management_role" "test" {
   name        = "TF-CI-Role"
   parent      = "Mail Recipients"
@@ -531,8 +531,8 @@ resource "msexchangeserver_management_scope" "servers_exclusive" {
 
 # Role assignments of the test role group. The update phase swaps the kind of
 # scope of each one, which changes both attributes in place, and disables the
-# first one. The roles are the ones the CI account has a delegating assignment
-# of (tools/new_role_group.ps1 -DelegatingRoles) or made itself.
+# first one. Each role is one the account made itself, or needs a delegating
+# assignment of the role.
 resource "msexchangeserver_management_role_assignment" "recipients" {
   name       = "TF-CI-Assign-Recipients"
   role       = msexchangeserver_management_role.test.name
@@ -561,10 +561,9 @@ resource "msexchangeserver_management_role_assignment" "exclusive" {
   recipient_relative_write_scope  = local.updated ? "Organization" : null
 }
 
-# A role assignment policy with end-user roles the CI account has a delegating assignment
-# of (tools/new_role_group.ps1 -DelegatingRoles). The update phase swaps its role, which
-# adds one assignment and removes the other. It is never made the default policy, and
-# nothing is assigned to a mailbox.
+# A role assignment policy with end-user roles: each one needs a delegating assignment
+# of the role. The update phase swaps its role, which adds one assignment and removes
+# the other. It is never made the default policy, and nothing is assigned to a mailbox.
 resource "msexchangeserver_role_assignment_policy" "test" {
   name        = "TF-CI-Policy"
   description = local.updated ? "[TF-CI-TEST] updated" : "[TF-CI-TEST] created"

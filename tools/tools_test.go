@@ -1,11 +1,9 @@
-// Package tools holds helper scripts for administrators. The tests keep them
+// Package tools holds tests only: they keep the test files and the guide
 // consistent with the bridge scripts embedded in the provider.
 package tools
 
 import (
-	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -13,8 +11,6 @@ import (
 	"strings"
 	"testing"
 )
-
-const roleGroupScript = "new_role_group.ps1"
 
 var (
 	cmdletRe   = regexp.MustCompile(`\b(?:Add|Get|Set|New|Remove|Enable|Disable|Import|Update)-[A-Z][A-Za-z]+`)
@@ -185,83 +181,6 @@ func bridgeCmdlets(t *testing.T) []string {
 	return out
 }
 
-func TestFindUncoveredCmdlets(t *testing.T) {
-	if _, err := exec.LookPath("pwsh"); err != nil {
-		t.Skip("pwsh not installed")
-	}
-	script := `
-$env:MSEXCHANGESERVER_ROLEGROUP_NO_RUN = "1"
-. ./` + roleGroupScript + `
-$byCmdlet = @{
-  "Get-TransportRule" = @("Transport Rules", "Organization Management")
-  "Get-Mailbox"       = @("Mail Recipient Creation", "Retention Management")
-  "New-Mailbox"       = @("Mail Recipient Creation")
-}
-$missing = Find-UncoveredCmdlets -RolesByCmdlet $byCmdlet -Roles @("Transport Rules", "Retention Management")
-$none = Find-UncoveredCmdlets -RolesByCmdlet $byCmdlet -Roles @("Transport Rules", "Mail Recipient Creation")
-@{ missing = @($missing); none = @($none) } | ConvertTo-Json -Compress
-`
-	out, err := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
-	if err != nil {
-		t.Fatalf("pwsh: %v\n%s", err, out)
-	}
-	var res struct {
-		Missing []string `json:"missing"`
-		None    []string `json:"none"`
-	}
-	if err := json.Unmarshal(out, &res); err != nil {
-		t.Fatalf("output %q: %v", out, err)
-	}
-	if strings.Join(res.Missing, ",") != "New-Mailbox" || len(res.None) != 0 {
-		t.Errorf("got %+v, want only New-Mailbox uncovered, then nothing", res)
-	}
-}
-
-func TestCustomRoleNames(t *testing.T) {
-	if _, err := exec.LookPath("pwsh"); err != nil {
-		t.Skip("pwsh not installed")
-	}
-	run := func(args string) (string, error) {
-		script := `
-$env:MSEXCHANGESERVER_ROLEGROUP_NO_RUN = "1"
-. ./` + roleGroupScript + ` ` + args + `
-((@($CustomRoles) + @($ReadCustomRoles)) | ForEach-Object { "$($_.Name)=$($_.Role)" }) -join "|"
-"group=$ReadRoleGroupName"
-`
-		out, err := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
-		return strings.TrimSpace(string(out)), err
-	}
-
-	out, err := run(`-RoleGroupName RG-TF`)
-	if err != nil || !strings.Contains(out, "Certificates=RG-TF Certificates") {
-		t.Errorf("default names: %v %s", err, out)
-	}
-	out, err = run(`-CustomRolePrefix CR-TF- -CustomRoleNames @{ Certificates = "CR-CERT" }`)
-	if err != nil || !strings.Contains(out, "Certificates=CR-CERT") || !strings.Contains(out, "Databases=CR-TF-Databases") {
-		t.Errorf("prefix and names: %v %s", err, out)
-	}
-	out, err = run(`-RoleGroupName RG-TF -CustomRolePrefix CR-TF- -CustomRoleNames @{ Read = "CR-READ" }`)
-	if err != nil || !strings.Contains(out, "Read=CR-READ") || !strings.Contains(out, "group=RG-TF-read") {
-		t.Errorf("read role and group names: %v %s", err, out)
-	}
-	if out, err = run(`-ReadRoleGroupName RG-TF-RO`); err != nil || !strings.Contains(out, "group=RG-TF-RO") {
-		t.Errorf("-ReadRoleGroupName: %v %s", err, out)
-	}
-	// -RemoveExtraRoles would strip the roles of these groups.
-	for _, args := range []string{`-ReadRoleGroupName "View-Only Organization Management"`,
-		`-RoleGroupName RG-TF -ReadRoleGroupName rg-tf`} {
-		if out, err = run(args); err == nil {
-			t.Errorf("%s must fail: %s", args, out)
-		}
-	}
-	if out, err = run(`-CustomRoleNames @{ Certificate = "CR-CERT" }`); err == nil {
-		t.Errorf("an unknown custom role name must fail: %s", out)
-	}
-	if out, err = run(`-CustomRoleNames @{ Certificates = "CR-X"; Databases = "CR-X" }`); err == nil {
-		t.Errorf("two custom roles with the same name must fail: %s", out)
-	}
-}
-
 // TestCmdletListFile keeps test/cmdlets.txt, the cmdlets test/run.ps1 checks
 // before the integration tests, equal to the cmdlets the bridge runs. The lab
 // copies only the test folder to the Windows machine that runs the tests.
@@ -281,58 +200,6 @@ func TestCmdletListFile(t *testing.T) {
 	}
 	if err != nil || string(data) != want {
 		t.Errorf("%s is out of date (%v): run %s=1 go test ./tools -run TestCmdletListFile", file, err, updateEnv)
-	}
-}
-
-// TestIncludeRoleManagement checks that Role Management and its cmdlets are
-// only part of the role group with -IncludeRoleManagement: without the switch
-// the script grants and checks exactly what it did before the RBAC resources.
-func TestIncludeRoleManagement(t *testing.T) {
-	if _, err := exec.LookPath("pwsh"); err != nil {
-		t.Skip("pwsh not installed")
-	}
-	run := func(args string) string {
-		script := `
-$env:MSEXCHANGESERVER_ROLEGROUP_NO_RUN = "1"
-. ./` + roleGroupScript + ` ` + args + `
-"$($ProviderRoles -contains 'Role Management') $($ProviderCmdlets -contains 'New-RoleGroup')"
-`
-		out, err := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
-		if err != nil {
-			t.Fatalf("pwsh: %v\n%s", err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	if out := run(""); out != "False False" {
-		t.Errorf("without the switch: %s, want False False", out)
-	}
-	if out := run("-IncludeRoleManagement"); out != "True True" {
-		t.Errorf("with -IncludeRoleManagement: %s, want True True", out)
-	}
-}
-
-// TestDelegatingRoles: the roles the write group may hand out get a delegating
-// assignment, only with -IncludeRoleManagement (Exchange requires it to derive
-// or assign a role).
-func TestDelegatingRoles(t *testing.T) {
-	if _, err := exec.LookPath("pwsh"); err != nil {
-		t.Skip("pwsh not installed")
-	}
-	run := func(args string) (string, error) {
-		script := `
-$env:MSEXCHANGESERVER_ROLEGROUP_NO_RUN = "1"
-. ./` + roleGroupScript + ` ` + args + `
-$DelegatingRoles -join "|"
-`
-		out, err := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
-		return strings.TrimSpace(string(out)), err
-	}
-	if out, err := run(`-DelegatingRoles "Mail Recipients"`); err == nil {
-		t.Errorf("-DelegatingRoles without -IncludeRoleManagement must fail: %s", out)
-	}
-	out, err := run(`-IncludeRoleManagement -DelegatingRoles "Mail Recipients","MyBaseOptions"`)
-	if err != nil || out != "Mail Recipients|MyBaseOptions" {
-		t.Errorf("with -IncludeRoleManagement: %v %s", err, out)
 	}
 }
 
