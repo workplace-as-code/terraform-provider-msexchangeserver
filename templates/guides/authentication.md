@@ -67,7 +67,7 @@ On a Mailbox server with the anti-spam agents installed, the anti-spam resources
 
 #### Read-only account
 
-A read-only account (for `terraform plan`) gets the built-in **View-Only Organization Management** role group, and a read role group for the `Get-` cmdlets that View-Only Organization Management lacks:
+A read-only account (for `terraform plan`) gets the built-in **View-Only Organization Management** role group, which includes the **View-Only Configuration** and **View-Only Recipients** roles, and a read role group for the `Get-` cmdlets that View-Only Organization Management lacks:
 
 | Custom role | From | Cmdlets |
 |---|---|---|

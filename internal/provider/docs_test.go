@@ -167,3 +167,49 @@ func TestDocsListEveryResource(t *testing.T) {
 		}
 	}
 }
+
+var boldName = regexp.MustCompile(`\*\*([^*\n]+)\*\*`)
+
+// TestPermissionsNamesDocumentedRoles keeps the pages in step with the
+// authentication guide, the reference for the rights: every role or role group
+// a Permissions section names is named there, and no template points to the
+// role group script.
+func TestPermissionsNamesDocumentedRoles(t *testing.T) {
+	data, err := os.ReadFile("../../templates/guides/authentication.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	guide := string(data)
+	templates, err := filepath.Glob("../../templates/*.tmpl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	more, err := filepath.Glob("../../templates/*/*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := 0
+	for _, path := range append(templates, more...) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := strings.TrimPrefix(path, "../../")
+		if strings.Contains(string(data), "new_role_group") {
+			t.Errorf("%s points to new_role_group: point to the authentication guide", name)
+		}
+		kind := filepath.Base(filepath.Dir(path))
+		if kind != "resources" && kind != "data-sources" {
+			continue
+		}
+		pages++
+		for _, m := range boldName.FindAllStringSubmatch(section(t, string(data), "Permissions"), -1) {
+			if !strings.Contains(guide, m[0]) {
+				t.Errorf("%s names %s, which the authentication guide does not", name, m[0])
+			}
+		}
+	}
+	if pages == 0 {
+		t.Fatal("no resource template found")
+	}
+}

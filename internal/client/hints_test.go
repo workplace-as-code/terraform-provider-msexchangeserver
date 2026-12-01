@@ -57,3 +57,36 @@ func TestWithHint(t *testing.T) {
 		t.Errorf("unknown error changed: %q", got)
 	}
 }
+
+// TestHintsPointToTheGuide: the rights are described by the authentication
+// guide, not by a script, so no advice names a script file, and the advices
+// about roles give the address of the guide.
+func TestHintsPointToTheGuide(t *testing.T) {
+	const guide = "https://registry.terraform.io/providers/workplace-as-code/" +
+		"msexchangeserver/latest/docs/guides/authentication"
+	advices := []string{httpErrorPageAdvice}
+	roleAdvices := 0
+	for _, h := range hints {
+		advices = append(advices, h.advice)
+		if strings.Contains(h.advice, guide) {
+			roleAdvices++
+		}
+	}
+	for _, advice := range advices {
+		if strings.Contains(advice, ".ps1") {
+			t.Errorf("advice names a script: %q", advice)
+		}
+	}
+	for _, msg := range []string{
+		"Access is denied",
+		"The user isn't assigned to any management roles",
+		"The term 'New-TransportRule' is not recognized as a name of a cmdlet",
+	} {
+		if got := withHint(msg); !strings.Contains(got, guide) {
+			t.Errorf("%q: advice without the authentication guide: %q", msg, got)
+		}
+	}
+	if roleAdvices != 3 {
+		t.Errorf("%d advices point to the authentication guide, expected the 3 about roles", roleAdvices)
+	}
+}

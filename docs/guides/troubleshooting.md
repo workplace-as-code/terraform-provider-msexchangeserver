@@ -82,9 +82,9 @@ Get-User svc-terraform | Format-List RemotePowerShellEnabled
 
 ## Permissions
 
-**`The user "<domain>/<OU>/<account>" isn't assigned to any management roles`** (`AuthZ-CmdletAccessDeniedException`). The Kerberos session opened, but the account is in no Exchange role group. Exchange names the account it saw: with integrated authentication, it is the account of the CI runner service or the scheduled task, not yours. Add that account to the role group that `tools/new_role_group.ps1` creates, or to Organization Management. The provider adds this advice to the error.
+**`The user "<domain>/<OU>/<account>" isn't assigned to any management roles`** (`AuthZ-CmdletAccessDeniedException`). The Kerberos session opened, but the account is in no Exchange role group. Exchange names the account it saw: with integrated authentication, it is the account of the CI runner service or the scheduled task, not yours. Add that account to a role group that holds the roles the provider needs (see the [Authentication guide](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/guides/authentication#permissions)), or to Organization Management. The provider adds this advice to the error.
 
-**`The term 'New-TransportRule' is not recognized` (or any other Exchange cmdlet).** Exchange remote PowerShell only contains the cmdlets that the account's management roles allow: a missing role looks like a missing cmdlet. Run `tools/new_role_group.ps1` again: it adds the roles a new provider version needs. Otherwise give the account the role that contains the cmdlet. The provider adds this advice to the error.
+**`The term 'New-TransportRule' is not recognized` (or any other Exchange cmdlet).** Exchange remote PowerShell only contains the cmdlets that the account's management roles allow: a missing role looks like a missing cmdlet. Give the account the role that contains the cmdlet: the [Authentication guide](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/guides/authentication#roles-and-cmdlets) lists them. A new version of the provider can need more roles than an older one. The provider adds this advice to the error.
 
 ## Messages in English
 
