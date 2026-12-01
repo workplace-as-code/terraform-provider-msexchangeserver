@@ -1001,6 +1001,58 @@ Run "lastreadfail"
 	}
 }
 
+// An update that takes a role away counts a removal the way destroy does:
+// "not found" after a retry means an earlier attempt did it, and when every
+// attempt times out the script reads again. "Not found" on the first call, or
+// an assignment still there, stays the error of the update.
+func TestPolicyUpdateCountsRetriedRemovals(t *testing.T) {
+	out := runPolicyScripts(t, `
+function Run($Label) {
+    Step $Label role_assignment_policy.ps1 Update "Paris Users" @{ Roles = @("MyContactInformation") }
+    "$Label timeouts: $global:Timeouts"
+    "$Label tries: $global:Tries"
+}
+$b = "MyBaseOptions-Paris Users"
+Reset-Stub
+$global:TimeoutAssignment = $b
+$global:TimeoutAfterRemoval = $true
+Run "retried"
+Reset-Stub
+$global:TimeoutAssignment = $b
+$global:TimeoutAfterRemoval = $true
+$global:TimeoutEvery = $true
+Run "lastgone"
+Reset-Stub
+$global:TimeoutAssignment = $b
+$global:TimeoutEvery = $true
+Run "laststill"
+Reset-Stub
+$global:MissingAssignment = $b
+Run "missing"
+`)
+	const (
+		removeB = "RemoveAssignment MyBaseOptions-Paris Users"
+		updated = `"Roles":["MyContactInformation"]`
+	)
+	expectLines(t, out,
+		"retried calls: "+removeB+"\n",
+		"retried timeouts: 1\n", "retried tries: 2\n",
+		"lastgone calls: "+removeB+"\n",
+		"lastgone timeouts: 4\n",
+		"laststill calls: \n",
+		"laststill timeouts: 4\n",
+		"RoleAssignmentPolicy Update failed: The operation has timed out.",
+		"missing calls: \n",
+		"missing tries: 1\n",
+		"RoleAssignmentPolicy Update failed: The operation couldn't be performed because object "+
+			"'MyBaseOptions-Paris Users' couldn't be found on 'DC01.contoso.com'.",
+	)
+	// retried and lastgone end well, with the role gone.
+	if n := strings.Count(out, updated); n != 2 {
+		t.Errorf("updated policy %d times, want 2, in:\n%s", n, out)
+	}
+}
+
 // Exchange may write a role as "\<role>": the script gives the role name, the
 // way the configuration has it, and a role already there is not added again.
 func TestPolicyRolesLeafNames(t *testing.T) {
