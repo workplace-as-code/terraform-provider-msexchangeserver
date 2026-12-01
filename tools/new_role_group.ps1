@@ -383,7 +383,8 @@ $ProviderCmdlets = @(
     "Set-TransportConfig",
     "Set-TransportRule",
     "Set-TransportService",
-    "Set-WebServicesVirtualDirectory"
+    "Set-WebServicesVirtualDirectory",
+    "Update-EmailAddressPolicy"
 )
 
 # The cmdlets of the Exchange RBAC resources. They are in the Role Management

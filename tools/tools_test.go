@@ -16,7 +16,7 @@ import (
 const roleGroupScript = "new_role_group.ps1"
 
 var (
-	cmdletRe   = regexp.MustCompile(`\b(?:Get|Set|New|Remove|Enable|Disable|Import)-[A-Z][A-Za-z]+`)
+	cmdletRe   = regexp.MustCompile(`\b(?:Add|Get|Set|New|Remove|Enable|Disable|Import|Update)-[A-Z][A-Za-z]+`)
 	functionRe = regexp.MustCompile(`(?m)^\s*function\s+([A-Za-z]+-[A-Za-z]+)`)
 	listRe     = regexp.MustCompile(`(?s)\$ProviderCmdlets = @\((.*?)\n\)`)
 	// rbacListRe matches the cmdlets of the Exchange RBAC resources, which the
@@ -111,12 +111,15 @@ func edgeOnlyNouns(t *testing.T) map[string]bool {
 }
 
 // builtins are PowerShell helpers used by the bridge scripts, not Exchange
-// cmdlets, so they need no management role. Set-CASMailbox and
-// Set-ExternalInOutlook only appear in comments.
+// cmdlets, so they need no management role. Set-CASMailbox,
+// Set-ExternalInOutlook, Update-AddressList, Update-GlobalAddressList and
+// Update-OfflineAddressBook only appear in comments.
 var builtins = map[string]bool{
 	"Get-Command": true, "Get-Item": true, "Import-Module": true, "Import-PSSession": true, "Get-PSSession": true, "Get-PSSnapin": true, "Get-TypeData": true,
 	"New-Object": true, "New-PSSession": true, "New-PSSessionOption": true, "Remove-PSSession": true,
 	"Remove-TypeData": true, "Set-StrictMode": true, "Set-CASMailbox": true, "Set-ExternalInOutlook": true,
+	"Add-PSSnapin": true, "Add-Type": true,
+	"Update-AddressList": true, "Update-GlobalAddressList": true, "Update-OfflineAddressBook": true,
 }
 
 func bridgeCmdlets(t *testing.T) []string {
@@ -170,15 +173,6 @@ func quotedList(t *testing.T, re *regexp.Regexp, name string) []string {
 		out = append(out, m[1])
 	}
 	return out
-}
-
-// scriptCmdlets returns the cmdlets of both lists of the role group script,
-// sorted: $ProviderCmdlets and $RoleManagementCmdlets.
-func scriptCmdlets(t *testing.T) []string {
-	t.Helper()
-	listed := append(quotedList(t, listRe, "$ProviderCmdlets"), quotedList(t, rbacListRe, "$RoleManagementCmdlets")...)
-	sort.Strings(listed)
-	return listed
 }
 
 // Every cmdlet the bridge runs is in $ProviderCmdlets, or in
@@ -402,15 +396,25 @@ func TestMapiAuthenticationFromExchangeServers(t *testing.T) {
 	t.Fatal("custom role Client Access not found")
 }
 
-// TestRunPs1CmdletList keeps test/cmdlets.txt, the cmdlets test/run.ps1 checks
-// before the integration tests, equal to $ProviderCmdlets and
-// $RoleManagementCmdlets together. The lab copies only
-// the test folder to the Windows machine that runs the tests.
-func TestRunPs1CmdletList(t *testing.T) {
-	want := strings.Join(scriptCmdlets(t), "\n") + "\n"
-	data, err := os.ReadFile("../test/cmdlets.txt")
+// TestCmdletListFile keeps test/cmdlets.txt, the cmdlets test/run.ps1 checks
+// before the integration tests, equal to the cmdlets the bridge runs. The lab
+// copies only the test folder to the Windows machine that runs the tests.
+// UPDATE_CMDLETS=1 rewrites the file.
+func TestCmdletListFile(t *testing.T) {
+	const file = "../test/cmdlets.txt"
+	const updateEnv = "UPDATE_CMDLETS"
+	want := strings.Join(bridgeCmdlets(t), "\n") + "\n"
+	// Read before updating: go test only reruns a cached test when a file it
+	// read or a variable it looked up changes.
+	data, err := os.ReadFile(file)
+	if os.Getenv(updateEnv) != "" {
+		if err := os.WriteFile(file, []byte(want), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	if err != nil || string(data) != want {
-		t.Errorf("test/cmdlets.txt is out of date (%v): write the cmdlets of $ProviderCmdlets in it, one per line:\n%s", err, want)
+		t.Errorf("%s is out of date (%v): run %s=1 go test ./tools -run TestCmdletListFile", file, err, updateEnv)
 	}
 }
 
