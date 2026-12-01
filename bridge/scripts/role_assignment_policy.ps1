@@ -69,6 +69,36 @@ function Get-BridgePolicyAssignments([string]$Role = "") {
     @(@($found) | Where-Object { [string](Get-BridgeProp $_ "RoleAssigneeType" "") -eq "RoleAssignmentPolicy" })
 }
 
+# Remove-BridgePolicyAssignment removes one assignment of the policy. After a
+# timeout Exchange may already have done it:
+#   - "not found" after a retry: an earlier attempt removed it
+#   - the removal gives up: read again, an assignment that is gone is removed.
+#     Still there, or the read fails: the error of the removal stands, never
+#     the one of the read.
+# "Not found" on the first call stays an error.
+function Remove-BridgePolicyAssignment([string]$Name) {
+    # [ref] variables: a plain $tries++ would write a copy in the child scope.
+    # "Not found" is decided inside the scriptblock: Invoke-BridgeRetry must not
+    # see it (its text says "try again").
+    $tries = [ref]0
+    $missing = [ref]$null
+    try {
+        Invoke-BridgeRetry {
+            $tries.Value++
+            try { Remove-ManagementRoleAssignment -Identity $Name @BridgeNoConfirm } catch {
+                if (-not (Test-BridgeNotFound $_.Exception.Message)) { throw }
+                if ($tries.Value -eq 1) { $missing.Value = $_ }
+            }
+        }
+    } catch {
+        $removalError = $_
+        if (-not $Name) { throw $removalError }
+        try { $left = @(Get-BridgePolicyAssignments | Where-Object { [string]$_.Name -eq $Name }) } catch { throw $removalError }
+        if ($left.Count -gt 0) { throw $removalError }
+    }
+    if ($missing.Value) { throw $missing.Value }
+}
+
 # Assert-BridgeCustomPolicy refuses to change the built-in policy.
 function Assert-BridgeCustomPolicy($Policy) {
     if (-not (Test-BridgeBuiltIn "RoleAssignmentPolicy" $Policy)) { return }
@@ -113,7 +143,7 @@ try {
             foreach ($role in $current) {
                 if (@(@($wanted.Roles) | Where-Object { $_ -ieq $role }).Count -eq 0) {
                     foreach ($a in (Get-BridgePolicyAssignments $role)) {
-                        Invoke-BridgeRetry { Remove-ManagementRoleAssignment -Identity ([string]$a.Name) @BridgeNoConfirm }
+                        Remove-BridgePolicyAssignment ([string]$a.Name)
                     }
                 }
             }
@@ -136,30 +166,7 @@ try {
                 try {
                     foreach ($a in (Get-BridgePolicyAssignments)) {
                         $role = @("$(Get-BridgeProp $a 'Role' '')" -split '\\' | Where-Object { $_ })[-1]
-                        # [ref] variables: a plain $tries++ would write a copy in the child scope.
-                        # "Not found" is decided inside the scriptblock: Invoke-BridgeRetry must not
-                        # see it. After a retry, an earlier attempt did the removal.
-                        $tries = [ref]0
-                        $missing = [ref]$null
-                        # When the removal gives up, Exchange may have done it: read again. The
-                        # assignment is gone: it counts as removed. Still there, or the read fails:
-                        # the error of the removal stands, never the one of the read.
-                        try {
-                            Invoke-BridgeRetry {
-                                $tries.Value++
-                                try { Remove-ManagementRoleAssignment -Identity ([string]$a.Name) @BridgeNoConfirm } catch {
-                                    if (-not (Test-BridgeNotFound $_.Exception.Message)) { throw }
-                                    if ($tries.Value -eq 1) { $missing.Value = $_ }
-                                }
-                            }
-                        } catch {
-                            $removalError = $_
-                            $name = [string]$a.Name
-                            if (-not $name) { throw $removalError }
-                            try { $left = @(Get-BridgePolicyAssignments | Where-Object { [string]$_.Name -eq $name }) } catch { throw $removalError }
-                            if ($left.Count -gt 0) { throw $removalError }
-                        }
-                        if ($missing.Value) { throw $missing.Value }
+                        Remove-BridgePolicyAssignment ([string]$a.Name)
                         $removed.Add($role)
                     }
                     $removingPolicy = $true
