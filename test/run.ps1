@@ -388,13 +388,15 @@ try {
     Write-Pass "Preflight: the parameter of every attribute exists on its cmdlet"
     if ($Step -eq "all") {
         # Preflight: the account can run every cmdlet of the provider
-        # (cmdlets.txt, kept equal to $ProviderCmdlets of
-        # tools\new_role_group.ps1 by tools\tools_test.go), before any change.
+        # (cmdlets.txt, kept equal to the cmdlets of the bridge scripts by
+        # tools\tools_test.go), before any change.
         $wanted = @(Get-Content -Path (Join-Path $PSScriptRoot "cmdlets.txt") | Where-Object { $_ })
         $missing = @($wanted | Where-Object { $commands -notcontains $_ })
         if ($missing.Count -gt 0) {
-            Stop-Test ("The account cannot run these cmdlets of the provider: $($missing -join ', '). Run " +
-                "tools\new_role_group.ps1 -Apply again; a cmdlet in no role does not exist in this Exchange version.")
+            $names = $missing -join ', '
+            Stop-Test ("The account cannot run these cmdlets of the provider: $names. " +
+                "Give it the roles of the Permissions section of the authentication guide; " +
+                "a cmdlet in no role does not exist in this Exchange version.")
         }
         Write-Pass "Preflight: the account can run the $($wanted.Count) cmdlets of the provider"
     }

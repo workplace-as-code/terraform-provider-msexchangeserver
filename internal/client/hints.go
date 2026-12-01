@@ -20,6 +20,10 @@ const httpErrorPageAdvice = "Exchange answered with an HTTP error page (usually 
 	"is mapped to the certificate (event 103 of MSExchange Certificate Authentication Module on the Exchange server): check the " +
 	"altSecurityIdentities of the account."
 
+// authGuide is the page that lists the roles and cmdlets the provider needs.
+const authGuide = "https://registry.terraform.io/providers/workplace-as-code/" +
+	"msexchangeserver/latest/docs/guides/authentication"
+
 // hints maps fragments of a known Exchange error message (all must appear) to
 // advice that tells the user how to fix it.
 var hints = []struct {
@@ -36,19 +40,24 @@ var hints = []struct {
 		[]string{"Access is denied"},
 		"The account cannot open an Exchange remote PowerShell session. Check its password (with integrated authentication, " +
 			"check which account Terraform runs as: the CI runner service or the scheduled task), that it is a member of an " +
-			"Exchange role group (the one tools/new_role_group.ps1 creates), and that remote PowerShell is enabled for it " +
-			"(Get-User <account> | Format-List RemotePowerShellEnabled).",
+			"Exchange role group, and that remote PowerShell is enabled for it " +
+			"(Get-User <account> | Format-List RemotePowerShellEnabled). " +
+			"Roles the provider needs: " + authGuide,
 	},
 	{
 		[]string{"isn't assigned to any management roles"},
 		"Exchange opened the session but the account has no Exchange permission. Add the account to an Exchange role group " +
-			"(the one tools/new_role_group.ps1 creates, or View-Only Organization Management for a read-only account). With integrated " +
-			"authentication, the account is the one Terraform runs as: the CI runner service or the scheduled task.",
+			"with the roles the provider needs, or View-Only Organization Management " +
+			"for a read-only account. With integrated authentication, the account is " +
+			"the one Terraform runs as: the CI runner service or the scheduled task. " +
+			"Roles: " + authGuide,
 	},
 	{
 		[]string{"is not recognized as"},
 		"Exchange remote PowerShell only exposes the cmdlets that the account's management roles allow: give the account " +
-			"the role that contains this cmdlet: run tools/new_role_group.ps1 again after upgrading the provider.",
+			"the role that contains this cmdlet. A new version of the provider " +
+			"can need more roles than an older one. " +
+			"Roles and cmdlets: " + authGuide,
 	},
 }
 

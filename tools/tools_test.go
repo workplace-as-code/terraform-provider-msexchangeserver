@@ -1,37 +1,21 @@
-// Package tools holds helper scripts for administrators. The tests keep them
+// Package tools holds tests only: they keep the test files and the guide
 // consistent with the bridge scripts embedded in the provider.
 package tools
 
 import (
-	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 )
 
-const roleGroupScript = "new_role_group.ps1"
-
 var (
-	cmdletRe   = regexp.MustCompile(`\b(?:Get|Set|New|Remove|Enable|Disable|Import)-[A-Z][A-Za-z]+`)
+	cmdletRe = regexp.MustCompile(`\b(?:Add|Get|Set|New|Remove|Enable|Disable|Import|Update)` +
+		`-[A-Z][A-Za-z]+`)
 	functionRe = regexp.MustCompile(`(?m)^\s*function\s+([A-Za-z]+-[A-Za-z]+)`)
-	listRe     = regexp.MustCompile(`(?s)\$ProviderCmdlets = @\((.*?)\n\)`)
-	// rbacListRe matches the cmdlets of the Exchange RBAC resources, which the
-	// role group only gets with -IncludeRoleManagement.
-	rbacListRe = regexp.MustCompile(`(?s)\$RoleManagementCmdlets = @\((.*?)\n\)`)
-	rolesRe    = regexp.MustCompile(`(?s)\$ProviderRoles = @\((.*?)\n\)`)
-	// customRoleRe matches one entry of $CustomRoles: name, parent, cmdlets.
-	customRoleRe = regexp.MustCompile(`(?s)@\{ Name = "([^"]+)"; Parent = "([^"]+)"; Cmdlets = @\((.*?)\) \}`)
-	// guideRoleRe matches the role list of the authentication guide: one
-	// "- **Role**" item per role, alone on its line.
-	guideRoleRe = regexp.MustCompile(`(?m)^- \*\*([^*]+)\*\*$`)
-	quotedRe    = regexp.MustCompile(`"([^"]+)"`)
-	// customRolesRe and readCustomRolesRe match the two tables of custom roles.
-	customRolesRe     = regexp.MustCompile(`(?s)\n\$CustomRoles = @\((.*?)\n\)\n`)
-	readCustomRolesRe = regexp.MustCompile(`(?s)\n\$ReadCustomRoles = @\((.*?)\n\)\n`)
 )
 
 var (
@@ -111,31 +95,76 @@ func edgeOnlyNouns(t *testing.T) map[string]bool {
 }
 
 // builtins are PowerShell helpers used by the bridge scripts, not Exchange
-// cmdlets, so they need no management role. Set-CASMailbox and
-// Set-ExternalInOutlook only appear in comments.
+// cmdlets, so they need no management role. Set-CASMailbox,
+// Set-ExternalInOutlook, Update-AddressList, Update-GlobalAddressList and
+// Update-OfflineAddressBook only appear in comments.
 var builtins = map[string]bool{
 	"Get-Command": true, "Get-Item": true, "Import-Module": true, "Import-PSSession": true, "Get-PSSession": true, "Get-PSSnapin": true, "Get-TypeData": true,
 	"New-Object": true, "New-PSSession": true, "New-PSSessionOption": true, "Remove-PSSession": true,
 	"Remove-TypeData": true, "Set-StrictMode": true, "Set-CASMailbox": true, "Set-ExternalInOutlook": true,
+	"Add-PSSnapin": true, "Add-Type": true,
+	"Update-AddressList": true, "Update-GlobalAddressList": true, "Update-OfflineAddressBook": true,
 }
 
-func bridgeCmdlets(t *testing.T) []string {
+// bridgeScripts returns the content of the bridge scripts and the names of the
+// helper functions they define.
+func bridgeScripts(t *testing.T) (scripts []string, helpers map[string]bool) {
 	t.Helper()
 	files, err := filepath.Glob("../bridge/scripts/*.ps1")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no bridge scripts found: %v", err)
 	}
-	found := map[string]bool{}
-	helpers := map[string]bool{}
+	helpers = map[string]bool{}
 	for _, f := range files {
 		data, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
 		}
+		scripts = append(scripts, string(data))
 		for _, m := range functionRe.FindAllStringSubmatch(string(data), -1) {
 			helpers[m[1]] = true
 		}
-		for _, c := range cmdletRe.FindAllString(string(data), -1) {
+	}
+	return scripts, helpers
+}
+
+// verbNounRe matches any Verb-Noun token, whatever the verb.
+var verbNounRe = regexp.MustCompile(`\b[A-Z][A-Za-z]+-[A-Z][A-Za-z]+`)
+
+// powerShellCommands are the Verb-Noun tokens of the bridge scripts whose verb
+// cmdletRe does not know and that are not Exchange cmdlets. View-Only comes
+// from a comment.
+var powerShellCommands = map[string]bool{
+	"ConvertFrom-Json": true, "ConvertTo-Json": true, "ConvertTo-SecureString": true,
+	"ForEach-Object": true, "Invoke-Command": true, "Join-Path": true, "Out-Null": true,
+	"Select-Object": true, "Sort-Object": true, "Start-Sleep": true, "Test-Path": true,
+	"Where-Object": true, "Write-Error": true, "Write-Output": true, "View-Only": true,
+}
+
+// bridgeCmdlets only finds the verbs of cmdletRe: a cmdlet with another verb
+// would be missing from test/cmdlets.txt, and never checked by the preflight.
+func TestBridgeCmdletVerbsAreKnown(t *testing.T) {
+	scripts, helpers := bridgeScripts(t)
+	unknown := map[string]bool{}
+	for _, s := range scripts {
+		for _, c := range verbNounRe.FindAllString(s, -1) {
+			if cmdletRe.FindString(c) != c && !helpers[c] && !powerShellCommands[c] {
+				unknown[c] = true
+			}
+		}
+	}
+	for c := range unknown {
+		t.Errorf("%s: add its verb to cmdletRe if it is an Exchange cmdlet, "+
+			"else add it to powerShellCommands", c)
+	}
+}
+
+func bridgeCmdlets(t *testing.T) []string {
+	t.Helper()
+	scripts, helpers := bridgeScripts(t)
+	found := map[string]bool{}
+	for _, s := range scripts {
+		for _, c := range cmdletRe.FindAllString(s, -1) {
 			found[c] = true
 		}
 	}
@@ -153,383 +182,227 @@ func bridgeCmdlets(t *testing.T) []string {
 	return out
 }
 
-// quotedList returns the quoted items of the PowerShell list that re matches
-// in the role group script.
-func quotedList(t *testing.T, re *regexp.Regexp, name string) []string {
-	t.Helper()
-	data, err := os.ReadFile(roleGroupScript)
-	if err != nil {
-		t.Fatal(err)
-	}
-	block := re.FindStringSubmatch(string(data))
-	if block == nil {
-		t.Fatalf("%s list not found", name)
-	}
-	var out []string
-	for _, m := range quotedRe.FindAllStringSubmatch(block[1], -1) {
-		out = append(out, m[1])
-	}
-	return out
-}
-
-// scriptCmdlets returns the cmdlets of both lists of the role group script,
-// sorted: $ProviderCmdlets and $RoleManagementCmdlets.
-func scriptCmdlets(t *testing.T) []string {
-	t.Helper()
-	listed := append(quotedList(t, listRe, "$ProviderCmdlets"), quotedList(t, rbacListRe, "$RoleManagementCmdlets")...)
-	sort.Strings(listed)
-	return listed
-}
-
-// Every cmdlet the bridge runs is in $ProviderCmdlets, or in
-// $RoleManagementCmdlets when it belongs to the Exchange RBAC resources. The
-// second list may hold cmdlets the bridge does not run yet: the rights of a
-// release are granted before its resources are written.
-func TestRoleGroupScriptListsEveryBridgeCmdlet(t *testing.T) {
-	rbac := map[string]bool{}
-	for _, c := range quotedList(t, rbacListRe, "$RoleManagementCmdlets") {
-		rbac[c] = true
-	}
-	listed := quotedList(t, listRe, "$ProviderCmdlets")
-	sort.Strings(listed)
-	var want []string
-	for _, c := range bridgeCmdlets(t) {
-		if !rbac[c] {
-			want = append(want, c)
-		}
-	}
-	if strings.Join(listed, ",") != strings.Join(want, ",") {
-		t.Errorf("$ProviderCmdlets in %s is out of date.\nlisted: %v\nbridge (without $RoleManagementCmdlets): %v", roleGroupScript, listed, want)
-	}
-}
-
-// The RBAC cmdlets belong to $RoleManagementCmdlets, never to $ProviderCmdlets:
-// they are only checked and granted with -IncludeRoleManagement.
-func TestRoleManagementCmdletsAreSeparate(t *testing.T) {
-	rbac := map[string]bool{}
-	for _, c := range quotedList(t, rbacListRe, "$RoleManagementCmdlets") {
-		rbac[c] = true
-	}
-	if len(rbac) == 0 {
-		t.Fatal("$RoleManagementCmdlets is empty")
-	}
-	for _, c := range quotedList(t, listRe, "$ProviderCmdlets") {
-		if rbac[c] {
-			t.Errorf("%s is in $ProviderCmdlets and in $RoleManagementCmdlets", c)
-		}
-	}
-}
-
-func TestFindUncoveredCmdlets(t *testing.T) {
-	if _, err := exec.LookPath("pwsh"); err != nil {
-		t.Skip("pwsh not installed")
-	}
-	script := `
-$env:MSEXCHANGESERVER_ROLEGROUP_NO_RUN = "1"
-. ./` + roleGroupScript + `
-$byCmdlet = @{
-  "Get-TransportRule" = @("Transport Rules", "Organization Management")
-  "Get-Mailbox"       = @("Mail Recipient Creation", "Retention Management")
-  "New-Mailbox"       = @("Mail Recipient Creation")
-}
-$missing = Find-UncoveredCmdlets -RolesByCmdlet $byCmdlet -Roles @("Transport Rules", "Retention Management")
-$none = Find-UncoveredCmdlets -RolesByCmdlet $byCmdlet -Roles @("Transport Rules", "Mail Recipient Creation")
-@{ missing = @($missing); none = @($none) } | ConvertTo-Json -Compress
-`
-	out, err := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
-	if err != nil {
-		t.Fatalf("pwsh: %v\n%s", err, out)
-	}
-	var res struct {
-		Missing []string `json:"missing"`
-		None    []string `json:"none"`
-	}
-	if err := json.Unmarshal(out, &res); err != nil {
-		t.Fatalf("output %q: %v", out, err)
-	}
-	if strings.Join(res.Missing, ",") != "New-Mailbox" || len(res.None) != 0 {
-		t.Errorf("got %+v, want only New-Mailbox uncovered, then nothing", res)
-	}
-}
-
-func TestCustomRoleNames(t *testing.T) {
-	if _, err := exec.LookPath("pwsh"); err != nil {
-		t.Skip("pwsh not installed")
-	}
-	run := func(args string) (string, error) {
-		script := `
-$env:MSEXCHANGESERVER_ROLEGROUP_NO_RUN = "1"
-. ./` + roleGroupScript + ` ` + args + `
-((@($CustomRoles) + @($ReadCustomRoles)) | ForEach-Object { "$($_.Name)=$($_.Role)" }) -join "|"
-"group=$ReadRoleGroupName"
-`
-		out, err := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
-		return strings.TrimSpace(string(out)), err
-	}
-
-	out, err := run(`-RoleGroupName RG-TF`)
-	if err != nil || !strings.Contains(out, "Certificates=RG-TF Certificates") {
-		t.Errorf("default names: %v %s", err, out)
-	}
-	out, err = run(`-CustomRolePrefix CR-TF- -CustomRoleNames @{ Certificates = "CR-CERT" }`)
-	if err != nil || !strings.Contains(out, "Certificates=CR-CERT") || !strings.Contains(out, "Databases=CR-TF-Databases") {
-		t.Errorf("prefix and names: %v %s", err, out)
-	}
-	out, err = run(`-RoleGroupName RG-TF -CustomRolePrefix CR-TF- -CustomRoleNames @{ Read = "CR-READ" }`)
-	if err != nil || !strings.Contains(out, "Read=CR-READ") || !strings.Contains(out, "group=RG-TF-read") {
-		t.Errorf("read role and group names: %v %s", err, out)
-	}
-	if out, err = run(`-ReadRoleGroupName RG-TF-RO`); err != nil || !strings.Contains(out, "group=RG-TF-RO") {
-		t.Errorf("-ReadRoleGroupName: %v %s", err, out)
-	}
-	// -RemoveExtraRoles would strip the roles of these groups.
-	for _, args := range []string{`-ReadRoleGroupName "View-Only Organization Management"`,
-		`-RoleGroupName RG-TF -ReadRoleGroupName rg-tf`} {
-		if out, err = run(args); err == nil {
-			t.Errorf("%s must fail: %s", args, out)
-		}
-	}
-	if out, err = run(`-CustomRoleNames @{ Certificate = "CR-CERT" }`); err == nil {
-		t.Errorf("an unknown custom role name must fail: %s", out)
-	}
-	if out, err = run(`-CustomRoleNames @{ Certificates = "CR-X"; Databases = "CR-X" }`); err == nil {
-		t.Errorf("two custom roles with the same name must fail: %s", out)
-	}
-}
-
-// TestGuideListsTheProviderRoles keeps the role list of the authentication
-// guide in line with $ProviderRoles, so that the docs say exactly what the
-// role group grants.
-func TestGuideListsTheProviderRoles(t *testing.T) {
-	roles := quotedList(t, rolesRe, "$ProviderRoles")
-	guide, err := os.ReadFile(filepath.Join("..", "templates", "guides", "authentication.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var documented []string
-	for _, m := range guideRoleRe.FindAllStringSubmatch(string(guide), -1) {
-		documented = append(documented, m[1])
-	}
-	if strings.Join(documented, ",") != strings.Join(roles, ",") {
-		t.Errorf("the authentication guide lists %v, the script grants %v", documented, roles)
-	}
-	// The Exchange RBAC resources need Role Management (a switch of the
-	// script, so not in $ProviderRoles) and a delegating assignment of each
-	// role the account hands out.
-	for _, want := range []string{"Role Management", "delegating assignment"} {
-		if !strings.Contains(string(guide), want) {
-			t.Errorf("the authentication guide does not mention %q", want)
-		}
-	}
-}
-
-// TestCustomRolesKeepTheBridgeCmdlets checks each custom role of $CustomRoles:
-// for every noun of its list that the bridge runs, the role keeps exactly the
-// cmdlets the bridge runs on that noun. A new cmdlet in a script cannot be
-// forgotten, and the role never keeps more than needed. Nouns the bridge does
-// not run yet are skipped: the roles of a release are granted before its
-// resources are written.
-func TestCustomRolesKeepTheBridgeCmdlets(t *testing.T) {
-	script, err := os.ReadFile(roleGroupScript)
-	if err != nil {
-		t.Fatal(err)
-	}
-	block := customRolesRe.FindStringSubmatch(string(script))
-	if block == nil {
-		t.Fatal("$CustomRoles not found")
-	}
-	roles := customRoleRe.FindAllStringSubmatch(block[1], -1)
-	if len(roles) == 0 {
-		t.Fatal("$CustomRoles entries not found")
-	}
-	bridgeByNoun := map[string][]string{}
-	for _, c := range bridgeCmdlets(t) {
-		noun := c[strings.Index(c, "-")+1:]
-		bridgeByNoun[noun] = append(bridgeByNoun[noun], c)
-	}
-	// Together, the custom roles keep every cmdlet the bridge runs on a noun
-	// they hold: a role may keep part of them when its parent built-in role
-	// has only those (Exchange Servers has Set-MapiVirtualDirectory, for
-	// -IISAuthenticationMethods, but not Get-MapiVirtualDirectory).
-	keptByNoun := map[string]map[string]bool{}
-	for _, role := range roles {
-		for _, m := range quotedRe.FindAllStringSubmatch(role[3], -1) {
-			noun := m[1][strings.Index(m[1], "-")+1:]
-			if keptByNoun[noun] == nil {
-				keptByNoun[noun] = map[string]bool{}
-			}
-			keptByNoun[noun][m[1]] = true
-		}
-	}
-	for noun, keptSet := range keptByNoun {
-		want, ok := bridgeByNoun[noun]
-		if !ok {
-			continue
-		}
-		var kept []string
-		for c := range keptSet {
-			kept = append(kept, c)
-		}
-		sort.Strings(kept)
-		if strings.Join(kept, ",") != strings.Join(want, ",") {
-			t.Errorf("the custom roles keep %v, the bridge runs %v", kept, want)
-		}
-	}
-}
-
-// Set-MapiVirtualDirectory -IISAuthenticationMethods comes with the built-in
-// Exchange Servers role, not Exchange Virtual Directories: the custom role
-// derived from Exchange Servers must hold the MAPI cmdlets too (RBAC adds up
-// the parameters a cmdlet gets from each role).
-func TestMapiAuthenticationFromExchangeServers(t *testing.T) {
-	script, err := os.ReadFile(roleGroupScript)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, role := range customRoleRe.FindAllStringSubmatch(string(script), -1) {
-		if role[1] != "Client Access" {
-			continue
-		}
-		// Outlook Anywhere too: in Exchange Virtual Directories, Get-OutlookAnywhere
-		// only has -ShowMailboxVirtualDirectories (no -Identity, no -Server).
-		for _, c := range []string{"Set-MapiVirtualDirectory", "Get-OutlookAnywhere", "Set-OutlookAnywhere"} {
-			if !strings.Contains(role[3], `"`+c+`"`) {
-				t.Errorf("custom role Client Access lacks %s: %s", c, role[3])
-			}
+// TestCmdletListFile keeps test/cmdlets.txt, the cmdlets test/run.ps1 checks
+// before the integration tests, equal to the cmdlets the bridge runs. The lab
+// copies only the test folder to the Windows machine that runs the tests.
+// UPDATE_CMDLETS=1 rewrites the file.
+func TestCmdletListFile(t *testing.T) {
+	const file = "../test/cmdlets.txt"
+	const updateEnv = "UPDATE_CMDLETS"
+	want := strings.Join(bridgeCmdlets(t), "\n") + "\n"
+	// Read before updating: go test only reruns a cached test when a file it
+	// read or a variable it looked up changes.
+	data, err := os.ReadFile(file)
+	if os.Getenv(updateEnv) != "" {
+		if err := os.WriteFile(file, []byte(want), 0o644); err != nil {
+			t.Fatal(err)
 		}
 		return
 	}
-	t.Fatal("custom role Client Access not found")
-}
-
-// TestRunPs1CmdletList keeps test/cmdlets.txt, the cmdlets test/run.ps1 checks
-// before the integration tests, equal to $ProviderCmdlets and
-// $RoleManagementCmdlets together. The lab copies only
-// the test folder to the Windows machine that runs the tests.
-func TestRunPs1CmdletList(t *testing.T) {
-	want := strings.Join(scriptCmdlets(t), "\n") + "\n"
-	data, err := os.ReadFile("../test/cmdlets.txt")
 	if err != nil || string(data) != want {
-		t.Errorf("test/cmdlets.txt is out of date (%v): write the cmdlets of $ProviderCmdlets in it, one per line:\n%s", err, want)
+		t.Errorf("%s is out of date (%v): run %s=1 go test ./tools -run TestCmdletListFile",
+			file, err, updateEnv)
 	}
 }
 
-// The built-in POP3 And IMAP4 Protocols role also has Set-ExchangeFeature,
-// which approves or blocks the features flighted to every server: the role
-// group gets a custom role that keeps only the POP3 and IMAP4 cmdlets.
-func TestPopImapThroughACustomRole(t *testing.T) {
-	if roles := quotedList(t, rolesRe, "$ProviderRoles"); strings.Contains(strings.Join(roles, ","), "POP3 And IMAP4 Protocols") {
-		t.Errorf("$ProviderRoles grants the built-in POP3 And IMAP4 Protocols role: %v", roles)
-	}
-	script, err := os.ReadFile(roleGroupScript)
+const (
+	guideFile    = "../templates/guides/authentication.md"
+	guideSection = "### Roles and cmdlets"
+	// roleManagementRole holds the cmdlets of the Exchange RBAC resources.
+	roleManagementRole = "Role Management"
+)
+
+var (
+	// guideTokenRe matches a cmdlet in the Cmdlets cell of a row of the guide: a
+	// full Verb-Noun, or *-Noun for every verb the provider runs on that noun.
+	guideTokenRe = regexp.MustCompile("`((?:\\*|[A-Za-z]+)-[A-Za-z]+)`")
+	// guideNextHeadingRe ends the section of the guide.
+	guideNextHeadingRe = regexp.MustCompile(`(?m)^#{1,3} `)
+)
+
+// roleManagementNouns are the nouns of the Exchange RBAC resources.
+var roleManagementNouns = map[string]bool{
+	"ManagementRole": true, "ManagementRoleAssignment": true, "ManagementRoleEntry": true,
+	"ManagementScope": true, "RoleGroup": true, "RoleAssignmentPolicy": true,
+}
+
+// guideOverlapAllowed lists the cmdlets that both a built-in role and a custom
+// role of the guide may hold.
+var guideOverlapAllowed = map[string]bool{}
+
+// splitCmdlets are the cmdlets that custom roles must keep from given built-in
+// roles: Exchange adds up the parameters a cmdlet gets from each role, so the
+// cmdlets of a noun are not enough. -IISAuthenticationMethods comes with
+// Exchange Servers, and in Exchange Virtual Directories Get-OutlookAnywhere has
+// no -Identity nor -Server.
+var splitCmdlets = map[string][]string{
+	"Set-MapiVirtualDirectory": {"Exchange Servers", "Exchange Virtual Directories"},
+	"Get-OutlookAnywhere":      {"Exchange Servers"},
+	"Set-OutlookAnywhere":      {"Exchange Servers"},
+}
+
+// The three kinds of tables of the section, told apart by their header.
+const (
+	builtinTable = "built-in roles" // | Role | Cmdlets |
+	customTable  = "custom roles"   // | Custom role | From | Cmdlets | The built-in role can also |
+	readTable    = "read roles"     // | Custom role | From | Cmdlets |
+)
+
+// guideRow is one row of a table of the "Roles and cmdlets" section.
+type guideRow struct {
+	table  string
+	name   string   // first cell, without markup
+	from   string   // parent of a custom role
+	tokens []string // cmdlets of the Cmdlets cell
+}
+
+// guideRows reads the tables of the "Roles and cmdlets" section of the guide.
+func guideRows(t *testing.T) []guideRow {
+	t.Helper()
+	data, err := os.ReadFile(guideFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, role := range customRoleRe.FindAllStringSubmatch(string(script), -1) {
-		if role[2] != "POP3 And IMAP4 Protocols" {
+	_, text, found := strings.Cut(string(data), "\n"+guideSection+"\n")
+	if !found {
+		t.Fatalf("section %q not found in %s", guideSection, guideFile)
+	}
+	if loc := guideNextHeadingRe.FindStringIndex(text); loc != nil {
+		text = text[:loc[0]]
+	}
+	var rows []guideRow
+	table, column := "", -1 // set by the header line of the table being read
+	for _, line := range strings.Split(text, "\n") {
+		if !strings.HasPrefix(line, "|") {
+			table, column = "", -1
 			continue
 		}
-		var kept []string
-		for _, m := range quotedRe.FindAllStringSubmatch(role[3], -1) {
-			kept = append(kept, m[1])
+		cells := strings.Split(strings.Trim(line, "|"), "|")
+		for i := range cells {
+			cells[i] = strings.TrimSpace(cells[i])
 		}
-		if got := strings.Join(kept, ","); got != "Get-ImapSettings,Get-PopSettings,Set-ImapSettings,Set-PopSettings" {
-			t.Errorf("custom role %s keeps %s", role[1], got)
-		}
-		return
-	}
-	t.Fatal("no custom role from POP3 And IMAP4 Protocols")
-}
-
-// The read role group holds the Get- cmdlets that View-Only Organization
-// Management lacks, and nothing else: Get-AuthenticationPolicy is only in
-// Organization Configuration.
-func TestReadCustomRolesKeepOnlyGetCmdlets(t *testing.T) {
-	script, err := os.ReadFile(roleGroupScript)
-	if err != nil {
-		t.Fatal(err)
-	}
-	block := readCustomRolesRe.FindStringSubmatch(string(script))
-	if block == nil {
-		t.Fatal("$ReadCustomRoles not found")
-	}
-	found := false
-	for _, role := range customRoleRe.FindAllStringSubmatch(block[1], -1) {
-		for _, m := range quotedRe.FindAllStringSubmatch(role[3], -1) {
-			if !strings.HasPrefix(m[1], "Get-") {
-				t.Errorf("read custom role %s keeps %s", role[1], m[1])
+		switch {
+		case table == "": // header line
+			column = slices.Index(cells, "Cmdlets")
+			switch {
+			case cells[0] == "Role":
+				table = builtinTable
+			case slices.Contains(cells, "The built-in role can also"):
+				table = customTable
+			default:
+				table = readTable
 			}
-			if m[1] == "Get-AuthenticationPolicy" && role[2] == "Organization Configuration" {
-				found = true
+			if column < 0 {
+				t.Fatalf("table of %q without a Cmdlets column: %s", guideSection, line)
+			}
+		case strings.HasPrefix(cells[0], "---"):
+		default:
+			row := guideRow{table: table, name: strings.Trim(cells[0], "*`")}
+			for _, m := range guideTokenRe.FindAllStringSubmatch(cells[column], -1) {
+				row.tokens = append(row.tokens, m[1])
+			}
+			if table != builtinTable {
+				row.from = strings.Trim(cells[1], "*")
+			}
+			if len(row.tokens) == 0 {
+				t.Errorf("%q has no cmdlet in its Cmdlets cell: %s", row.name, line)
+			}
+			rows = append(rows, row)
+		}
+	}
+	return rows
+}
+
+// TestGuideCoversEveryBridgeCmdlet: the tables of the authentication guide are the
+// reference of the rights the provider needs. Each cmdlet the bridge scripts run is
+// held by one built-in role or by custom roles, a table never names a cmdlet the
+// bridge no longer runs, the custom roles keep exactly the cmdlets of their nouns
+// that no built-in role of the guide holds, and the read role keeps Get- only.
+func TestGuideCoversEveryBridgeCmdlet(t *testing.T) {
+	rows := guideRows(t)
+	bridge := bridgeCmdlets(t)
+	noun := func(c string) string { return c[strings.Index(c, "-")+1:] }
+	// covers lists the cmdlets of the bridge that a token stands for.
+	covers := func(token string) []string {
+		var out []string
+		for _, c := range bridge {
+			if c == token || (strings.HasPrefix(token, "*-") && noun(c) == noun(token)) {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+
+	builtin := map[string][]string{}       // bridge cmdlet -> built-in roles holding it
+	custom := map[string]map[string]bool{} // bridge cmdlet kept by custom roles -> their parents
+	customNouns := map[string]bool{}       // nouns of the custom roles
+	roleManagement := map[string]bool{}    // bridge cmdlets of the Role Management row
+	tables := map[string]bool{}
+	for _, row := range rows {
+		tables[row.table] = true
+		if row.name == roleManagementRole {
+			tables[roleManagementRole] = true
+		}
+		for _, token := range row.tokens {
+			cmdlets := covers(token)
+			if len(cmdlets) == 0 {
+				t.Errorf("%q names %s, which the bridge does not run (stale or mistyped)", row.name, token)
+			}
+			if row.table == readTable && !strings.HasPrefix(token, "Get-") {
+				t.Errorf("read role %q keeps %s: only Get- cmdlets", row.name, token)
+			}
+			for _, c := range cmdlets {
+				switch row.table {
+				case builtinTable:
+					builtin[c] = append(builtin[c], row.name)
+					if row.name == roleManagementRole {
+						roleManagement[c] = true
+					}
+				case customTable:
+					if custom[c] == nil {
+						custom[c] = map[string]bool{}
+					}
+					custom[c][row.from] = true
+					customNouns[noun(c)] = true
+				}
 			}
 		}
 	}
-	if !found {
-		t.Error("no read custom role keeps Get-AuthenticationPolicy from Organization Configuration")
-	}
-}
-
-// The authentication guide documents the read role group and its roles.
-func TestGuideListsTheReadRoleGroup(t *testing.T) {
-	guide, err := os.ReadFile(filepath.Join("..", "templates", "guides", "authentication.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"terraform-msexchangeserver-read", "-ReadRoleGroupName", "`terraform-msexchangeserver Read`"} {
-		if !strings.Contains(string(guide), want) {
-			t.Errorf("the authentication guide does not mention %s", want)
+	for _, table := range []string{builtinTable, customTable, readTable, roleManagementRole} {
+		if !tables[table] {
+			t.Errorf("no row for %s in the section %q", table, guideSection)
 		}
 	}
-}
 
-// TestIncludeRoleManagement checks that Role Management and its cmdlets are
-// only part of the role group with -IncludeRoleManagement: without the switch
-// the script grants and checks exactly what it did before the RBAC resources.
-func TestIncludeRoleManagement(t *testing.T) {
-	if _, err := exec.LookPath("pwsh"); err != nil {
-		t.Skip("pwsh not installed")
-	}
-	run := func(args string) string {
-		script := `
-$env:MSEXCHANGESERVER_ROLEGROUP_NO_RUN = "1"
-. ./` + roleGroupScript + ` ` + args + `
-"$($ProviderRoles -contains 'Role Management') $($ProviderCmdlets -contains 'New-RoleGroup')"
-`
-		out, err := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
-		if err != nil {
-			t.Fatalf("pwsh: %v\n%s", err, out)
+	for c, parents := range splitCmdlets {
+		for _, parent := range parents {
+			if !custom[c][parent] {
+				t.Errorf("no custom role from %q keeps %s", parent, c)
+			}
 		}
-		return strings.TrimSpace(string(out))
 	}
-	if out := run(""); out != "False False" {
-		t.Errorf("without the switch: %s, want False False", out)
-	}
-	if out := run("-IncludeRoleManagement"); out != "True True" {
-		t.Errorf("with -IncludeRoleManagement: %s, want True True", out)
-	}
-}
 
-// TestDelegatingRoles: the roles the write group may hand out get a delegating
-// assignment, only with -IncludeRoleManagement (Exchange requires it to derive
-// or assign a role).
-func TestDelegatingRoles(t *testing.T) {
-	if _, err := exec.LookPath("pwsh"); err != nil {
-		t.Skip("pwsh not installed")
+	var uncovered []string
+	for _, c := range bridge {
+		if len(builtin[c]) == 0 && custom[c] == nil {
+			uncovered = append(uncovered, c)
+		}
+		if len(builtin[c]) > 1 {
+			t.Errorf("%s is held by several built-in roles of the guide: %v", c, builtin[c])
+		}
+		if len(builtin[c]) > 0 && custom[c] != nil && !guideOverlapAllowed[c] {
+			t.Errorf("%s is held by the built-in role %q and by a custom role", c, builtin[c][0])
+		}
+		if len(builtin[c]) == 0 && custom[c] == nil && customNouns[noun(c)] {
+			t.Errorf("the custom roles hold %s but not %s, which the bridge runs", noun(c), c)
+		}
+		if roleManagementNouns[noun(c)] != roleManagement[c] {
+			t.Errorf("%s: the %s row must hold exactly the cmdlets of the RBAC nouns",
+				c, roleManagementRole)
+		}
 	}
-	run := func(args string) (string, error) {
-		script := `
-$env:MSEXCHANGESERVER_ROLEGROUP_NO_RUN = "1"
-. ./` + roleGroupScript + ` ` + args + `
-$DelegatingRoles -join "|"
-`
-		out, err := exec.Command("pwsh", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
-		return strings.TrimSpace(string(out)), err
-	}
-	if out, err := run(`-DelegatingRoles "Mail Recipients"`); err == nil {
-		t.Errorf("-DelegatingRoles without -IncludeRoleManagement must fail: %s", out)
-	}
-	out, err := run(`-IncludeRoleManagement -DelegatingRoles "Mail Recipients","MyBaseOptions"`)
-	if err != nil || out != "Mail Recipients|MyBaseOptions" {
-		t.Errorf("with -IncludeRoleManagement: %v %s", err, out)
+	if len(uncovered) > 0 {
+		t.Errorf("no role of the guide holds these cmdlets the bridge runs (add them to %q in %s):\n%s",
+			guideSection, guideFile, strings.Join(uncovered, "\n"))
 	}
 }

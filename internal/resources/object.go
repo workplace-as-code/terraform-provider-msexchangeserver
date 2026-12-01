@@ -299,7 +299,7 @@ type objectSpec struct {
 	singleton   bool   // organization-wide setting: Get/Set only
 	adopted     bool   // named object that cannot be created or removed: Get/Set only
 	edge        bool   // also available on Edge Transport servers
-	edgeOnly    bool   // Edge Transport only (no RBAC there): kept out of the role group of tools/new_role_group.ps1
+	edgeOnly    bool   // Edge Transport only (no RBAC there): not in the guide's role tables
 	listBy      string // property holding the import ID in listings, when neither Name nor Identity
 	identity    string // singleton identity ("" calls Get/Set without -Identity)
 	description string // first sentence of the resource documentation

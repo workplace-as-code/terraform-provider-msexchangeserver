@@ -59,7 +59,7 @@ resource "msexchangeserver_transport_service" "ex01" {
 
 ## Permissions
 
-The provider's account needs `Get-TransportService` and `Set-TransportService`, and `Get-ExchangeServer`, from the **Exchange Servers** management role. The role group created by [`tools/new_role_group.ps1`](https://github.com/workplace-as-code/terraform-provider-msexchangeserver/blob/main/tools/new_role_group.ps1) grants them through a custom role that holds only these cmdlets and those of the Front End Transport service: the built-in role can also change every server setting. Edge Transport servers have no role-based access control. See the [Authentication guide](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/guides/authentication).
+The provider's account needs `Get-TransportService` and `Set-TransportService`, and `Get-ExchangeServer`, from the **Exchange Servers** management role. They can be granted through a custom role that holds only these cmdlets and those of the Front End Transport service: the built-in role can also change every server setting. Edge Transport servers have no role-based access control. See the [Authentication guide](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/guides/authentication).
 
 ## Microsoft documentation
 

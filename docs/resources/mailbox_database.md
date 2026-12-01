@@ -51,7 +51,7 @@ resource "msexchangeserver_mailbox_database" "db01" {
 
 ## Permissions
 
-The provider's account needs `Get-MailboxDatabase` and `Set-MailboxDatabase`, from the **Databases** management role. The role group created by [`tools/new_role_group.ps1`](https://github.com/workplace-as-code/terraform-provider-msexchangeserver/blob/main/tools/new_role_group.ps1) grants them through a custom role that holds only these cmdlets: the built-in role can also mount, dismount, move and remove databases. See the [Authentication guide](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/guides/authentication).
+The provider's account needs `Get-MailboxDatabase` and `Set-MailboxDatabase`, from the **Databases** management role. They can be granted through a custom role that holds only these cmdlets: the built-in role can also mount, dismount, move and remove databases. See the [Authentication guide](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/guides/authentication).
 
 ## Microsoft documentation
 

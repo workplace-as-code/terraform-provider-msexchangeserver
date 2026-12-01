@@ -12,7 +12,7 @@ The provider opens a remote PowerShell session on an Exchange server, at `http:/
 - **A Windows machine joined to the Active Directory domain** of the Exchange organization (or to a trusted domain), to run Terraform. It uses Windows PowerShell 5.1, which is built into Windows: PowerShell 7 does not work with Exchange Server remote PowerShell, and no module needs to be installed, since the cmdlets come from the Exchange server.
 - **The FQDN of an Exchange server** in `server`, as registered in Active Directory, for example `exch01.contoso.local`. Kerberos fails with an IP address or a short name; a DNS alias or load balancer name needs an alternate service account (see [Load balancer name](#load-balancer-name)).
 - **Network access** from that machine to a domain controller (Kerberos, port 88) and to the Exchange server (HTTP, port 80).
-- **An account** (its password in `username` / `password`, or the account Terraform runs as with [integrated authentication](#integrated-windows-authentication)) in the role group that [`tools/new_role_group.ps1`](#permissions) creates, or in **Organization Management**, as `CONTOSO\svc-terraform` or `svc-terraform@contoso.local`. Exchange remote PowerShell only exposes the cmdlets that the account's management roles allow.
+- **An account** (its password in `username` / `password`, or the account Terraform runs as with [integrated authentication](#integrated-windows-authentication)) in a role group that holds the roles of [Permissions](#permissions), or in **Organization Management**, as `CONTOSO\svc-terraform` or `svc-terraform@contoso.local`. Exchange remote PowerShell only exposes the cmdlets that the account's management roles allow.
 
 Check the connection from the Terraform machine before running Terraform:
 
@@ -27,67 +27,61 @@ Remove-PSSession $session
 
 ## Permissions
 
-**Least-privilege role group (recommended)**
+The account needs a role group that holds the management roles with the cmdlets the provider runs: a least-privilege role group, with the roles of the tables below, or **Organization Management**. Unlike Organization Management, the least-privilege group cannot create, delete or change mailboxes and other recipients, nor create or remove servers, databases or virtual directories. Each resource page names the role it needs.
 
-[`tools/new_role_group.ps1`](https://github.com/workplace-as-code/terraform-provider-msexchangeserver/blob/main/tools/new_role_group.ps1) creates a role group with only the management roles that contain the cmdlets the provider runs, and adds the write account to it. Unlike Organization Management, the group cannot create, delete or change mailboxes and other recipients, nor create or remove servers, databases or virtual directories. Its roles:
+### Roles and cmdlets
 
-- **Address Lists**
-- **E-Mail Address Policies**
-- **Journaling**
-- **Organization Configuration**
-- **Organization Transport Settings**
-- **Receive Connectors**
-- **Recipient Policies**
-- **Remote and Accepted Domains**
-- **Send Connectors**
-- **Transport Rules**
+`*-Noun` stands for every verb the provider runs on that noun (such as `Get-`, `New-`, `Set-`, `Remove-`, `Enable-` or `Update-`). A full name stands for that cmdlet only.
 
-When a built-in role grants much more than the provider needs, the script creates a custom role from it that keeps only the provider's cmdlets:
+| Role | Cmdlets |
+|---|---|
+| **Address Lists** | `*-AddressBookPolicy`, `*-AddressList`, `*-GlobalAddressList`, `*-OfflineAddressBook` |
+| **E-Mail Address Policies** | `*-EmailAddressPolicy` |
+| **Journaling** | `*-JournalRule` |
+| **Organization Configuration** | `*-AuthenticationPolicy`, `*-OrganizationConfig` |
+| **Organization Transport Settings** | `*-TransportConfig` |
+| **Receive Connectors** | `*-ReceiveConnector` |
+| **Recipient Policies** | `*-MobileDeviceMailboxPolicy`, `*-OwaMailboxPolicy` |
+| **Remote and Accepted Domains** | `*-AcceptedDomain`, `*-RemoteDomain` |
+| **Send Connectors** | `*-SendConnector` |
+| **Transport Rules** | `*-TransportRule` |
 
-| Custom role | From | Keeps | The built-in role can also |
+When a built-in role grants much more than the provider needs, a custom role created from it keeps only the provider's cmdlets:
+
+| Custom role | From | Cmdlets | The built-in role can also |
 |---|---|---|---|
-| `terraform-msexchangeserver Retention` | **Retention Management** | Retention policy and tag cmdlets, `Get-Mailbox`, `Set-ADServerSettings` (used with `domain_controller`) | Set litigation holds and disable accounts |
+| `terraform-msexchangeserver Retention` | **Retention Management** | `Get-RetentionPolicy`, `New-RetentionPolicy`, `Remove-RetentionPolicy`, `Set-RetentionPolicy`, `Get-RetentionPolicyTag`, `New-RetentionPolicyTag`, `Remove-RetentionPolicyTag`, `Set-RetentionPolicyTag`, `Get-Mailbox`, `Set-ADServerSettings` | Set litigation holds and disable accounts |
 | `terraform-msexchangeserver Remote Mailboxes` | **View-Only Recipients** | `Get-RemoteMailbox` | Export mailbox diagnostic logs |
-| `terraform-msexchangeserver Virtual Directories` | **Exchange Virtual Directories** | `Get-` and `Set-` cmdlets of the OWA, ECP, EWS, ActiveSync, OAB, MAPI and Autodiscover virtual directories | Create and remove virtual directories, the PowerShell one included |
-| `terraform-msexchangeserver Client Access` | **Exchange Servers** | `Get-` and `Set-ClientAccessService`, `Get-` and `Set-OutlookAnywhere`, `Set-MapiVirtualDirectory` (for `-IISAuthenticationMethods`) | Change DAG membership, server component states and every server setting |
-| `terraform-msexchangeserver Transport Services` | **Exchange Servers** | `Get-ExchangeServer`, `Get-` and `Set-TransportService`, `Get-` and `Set-FrontendTransportService` | Change DAG membership, server component states and every server setting |
-| `terraform-msexchangeserver Databases` | **Databases** | `Get-` and `Set-MailboxDatabase` | Mount, dismount, move and remove databases |
-| `terraform-msexchangeserver Certificates` | **Exchange Server Certificates** | `Get-`, `Import-`, `Enable-` and `Remove-ExchangeCertificate` | Export private keys |
-| `terraform-msexchangeserver POP and IMAP` | **POP3 And IMAP4 Protocols** | `Get-` and `Set-PopSettings`, `Get-` and `Set-ImapSettings` | Approve or block the features flighted to every server (`Set-ExchangeFeature`) |
-| `terraform-msexchangeserver ActiveSync` | **Organization Client Access** | `Get-` and `Set-ActiveSyncOrganizationSettings`, the ActiveSync device access rule cmdlets | Change the protocols of each user (`Set-CASMailbox`), the organization configuration and the authentication servers |
-| `terraform-msexchangeserver Audit Log` | **Audit Logs** | `Get-` and `Set-AdminAuditLogConfig` | Change mailboxes, bypass mailbox auditing and search the audit logs |
+| `terraform-msexchangeserver Virtual Directories` | **Exchange Virtual Directories** | `Get-OwaVirtualDirectory`, `Set-OwaVirtualDirectory`, `Get-EcpVirtualDirectory`, `Set-EcpVirtualDirectory`, `Get-WebServicesVirtualDirectory`, `Set-WebServicesVirtualDirectory`, `Get-ActiveSyncVirtualDirectory`, `Set-ActiveSyncVirtualDirectory`, `Get-OabVirtualDirectory`, `Set-OabVirtualDirectory`, `Get-MapiVirtualDirectory`, `Set-MapiVirtualDirectory` | Create and remove virtual directories, the PowerShell one included |
+| `terraform-msexchangeserver Client Access` | **Exchange Servers** | `Get-ClientAccessService`, `Set-ClientAccessService`, `Get-OutlookAnywhere`, `Set-OutlookAnywhere`, `Set-MapiVirtualDirectory` | Change DAG membership, server component states and every server setting |
+| `terraform-msexchangeserver Transport Services` | **Exchange Servers** | `Get-ExchangeServer`, `Get-TransportService`, `Set-TransportService`, `Get-FrontendTransportService`, `Set-FrontendTransportService` | Change DAG membership, server component states and every server setting |
+| `terraform-msexchangeserver Databases` | **Databases** | `Get-MailboxDatabase`, `Set-MailboxDatabase` | Mount, dismount, move and remove databases |
+| `terraform-msexchangeserver Certificates` | **Exchange Server Certificates** | `Get-ExchangeCertificate`, `Import-ExchangeCertificate`, `Enable-ExchangeCertificate`, `Remove-ExchangeCertificate` | Export private keys |
+| `terraform-msexchangeserver POP and IMAP` | **POP3 And IMAP4 Protocols** | `Get-PopSettings`, `Set-PopSettings`, `Get-ImapSettings`, `Set-ImapSettings` | Approve or block the features flighted to every server (`Set-ExchangeFeature`) |
+| `terraform-msexchangeserver ActiveSync` | **Organization Client Access** | `Get-ActiveSyncOrganizationSettings`, `Set-ActiveSyncOrganizationSettings`, `Get-ActiveSyncDeviceAccessRule`, `New-ActiveSyncDeviceAccessRule`, `Remove-ActiveSyncDeviceAccessRule`, `Set-ActiveSyncDeviceAccessRule` | Change the protocols of each user (`Set-CASMailbox`), the organization configuration and the authentication servers |
+| `terraform-msexchangeserver Audit Log` | **Audit Logs** | `Get-AdminAuditLogConfig`, `Set-AdminAuditLogConfig` | Change mailboxes, bypass mailbox auditing and search the audit logs |
 
-The names above are the defaults, `<role group> <name>`. For a naming convention, `-RoleGroupName` names the role group, `-CustomRolePrefix` replaces the prefix of the custom roles (`-CustomRolePrefix CR-EXCH-TF-` gives `CR-EXCH-TF-Certificates`), and `-CustomRoleNames` names each custom role (`-CustomRoleNames @{ Certificates = "CR-EXCH-TF-CERT" }`). The provider does not depend on these names. After a rename, `-Apply -RemoveExtraRoles` deletes the old custom roles.
+The role names are suggestions: the provider does not depend on them. `Set-ADServerSettings` is only run with `domain_controller`. `Set-MapiVirtualDirectory` is in two roles, and Exchange adds up the parameters a cmdlet gets from each: `-IISAuthenticationMethods` (`iis_authentication_methods`) comes with **Exchange Servers**. The Outlook Anywhere cmdlets come from **Exchange Servers** too: in **Exchange Virtual Directories**, `Get-OutlookAnywhere` has no `-Identity` nor `-Server`.
 
-A read-only account (for `terraform plan`) gets the built-in **View-Only Organization Management** role group, and a read role group, `terraform-msexchangeserver-read` by default (`-ReadRoleGroupName` names it), for the `Get-` cmdlets that View-Only Organization Management lacks:
+On a Mailbox server with the anti-spam agents installed, the anti-spam resources (content, sender and recipient filtering, IP allow and block lists) need the built-in **Transport Hygiene** role.
 
-| Custom role | From | Keeps |
+#### Read-only account
+
+A read-only account (for `terraform plan`) gets the built-in **View-Only Organization Management** role group, which includes the **View-Only Configuration** and **View-Only Recipients** roles, and a read role group for the `Get-` cmdlets that View-Only Organization Management lacks:
+
+| Custom role | From | Cmdlets |
 |---|---|---|
 | `terraform-msexchangeserver Read` | **Organization Configuration** | `Get-AuthenticationPolicy` |
 
-`-ReadMember` adds the read account to both groups.
+#### Exchange RBAC resources
 
-The script first checks with Exchange that these roles contain every cmdlet of the provider, and stops if one is missing. Run it in the Exchange Management Shell as a member of Organization Management:
+`msexchangeserver_management_scope`, `msexchangeserver_management_role`, `msexchangeserver_role_group`, `msexchangeserver_management_role_assignment` and `msexchangeserver_role_assignment_policy` need the built-in **Role Management** role:
 
-```powershell
-# 1. Show the roles the provider needs (changes nothing)
-.\tools\new_role_group.ps1
+| Role | Cmdlets |
+|---|---|
+| **Role Management** | `*-ManagementRole`, `*-ManagementRoleAssignment`, `*-ManagementRoleEntry`, `*-ManagementScope`, `*-RoleAssignmentPolicy`, `*-RoleGroup` |
 
-# 2. Create the "terraform-msexchangeserver" role group and add the accounts
-.\tools\new_role_group.ps1 -Member CONTOSO\svc-tf-exch-write `
-  -ReadMember CONTOSO\svc-tf-exch-read -Apply
-```
-
-Then remove the write account from Organization Management or any other role group that grants more. Run the script again after upgrading the provider: it adds the roles a new version needs to the existing group, and lists the roles of the group that are not in the list above: `-Apply -RemoveExtraRoles` removes them.
-
-**Exchange RBAC resources**
-
-`msexchangeserver_management_scope`, `msexchangeserver_management_role`, `msexchangeserver_role_group`, `msexchangeserver_management_role_assignment` and `msexchangeserver_role_assignment_policy` need the built-in **Role Management** role, which the script only grants with `-IncludeRoleManagement`. `-DelegatingRoles` gives the group a delegating assignment of each role it hands out, and the account running the script needs a delegating assignment of each of them:
-
-```powershell
-.\tools\new_role_group.ps1 -Member CONTOSO\svc-tf-exch-write `
-  -IncludeRoleManagement -DelegatingRoles "Mail Recipients","MyBaseOptions" -Apply
-```
+Exchange also requires a **delegating assignment** of each role the account hands out:
 
 - To derive a custom role, the account needs a delegating assignment of the parent role or of one of its parents.
 - To assign a role to a role group or to a role assignment policy, it needs a delegating assignment of that role or of its parent role.
@@ -98,7 +92,63 @@ Limitations:
 - Role Management lets the account change the members of any role group, Organization Management included.
 - The account can only assign the roles it has a delegating assignment of; by default, only Organization Management has them.
 
-**Organization Management**
+### Create the role group
+
+Run these commands in the Exchange Management Shell as a member of **Organization Management**.
+
+First create each custom role you need from the tables above. A child role starts with every cmdlet of its parent: remove the others. Set the first three variables to the row of the role:
+
+```powershell
+$parent = "Audit Logs"
+$role   = "terraform-msexchangeserver Audit Log"
+$keep   = "Get-AdminAuditLogConfig", "Set-AdminAuditLogConfig"
+New-ManagementRole -Name $role -Parent $parent
+$remove = @(Get-ManagementRoleEntry "$role\*" | ForEach-Object { [string]$_.Name } |
+    Where-Object { $keep -notcontains $_ })
+foreach ($cmdlet in $remove) {
+    Remove-ManagementRoleEntry -Identity "$role\$cmdlet" -Confirm:$false
+}
+```
+
+Then create the role group with the roles you need, the custom roles included, and add the write account to it. With the Exchange RBAC resources, add `"Role Management"` to the list. With the anti-spam resources on a Mailbox server, add `"Transport Hygiene"` to the list:
+
+```powershell
+$prefix = "terraform-msexchangeserver"
+$roles  = "Address Lists", "E-Mail Address Policies", "Journaling",
+    "Organization Configuration", "Organization Transport Settings",
+    "Receive Connectors", "Recipient Policies", "Remote and Accepted Domains",
+    "Send Connectors", "Transport Rules",
+    "$prefix Retention", "$prefix Remote Mailboxes", "$prefix Virtual Directories",
+    "$prefix Client Access", "$prefix Transport Services", "$prefix Databases",
+    "$prefix Certificates", "$prefix POP and IMAP", "$prefix ActiveSync", "$prefix Audit Log"
+New-RoleGroup -Name $prefix -Roles $roles
+
+Add-RoleGroupMember -Identity $prefix -BypassSecurityGroupManagerCheck `
+    -Member (Get-User "CONTOSO\svc-terraform-write").Identity
+```
+
+For the read-only account, create the custom role of its table with the first block, then:
+
+```powershell
+$group = "terraform-msexchangeserver-read"
+New-RoleGroup -Name $group -Roles "terraform-msexchangeserver Read"
+
+$account = (Get-User "CONTOSO\svc-terraform-read").Identity
+Add-RoleGroupMember -Identity "View-Only Organization Management" -Member $account `
+    -BypassSecurityGroupManagerCheck
+Add-RoleGroupMember -Identity $group -Member $account -BypassSecurityGroupManagerCheck
+```
+
+With the Exchange RBAC resources, add a delegating assignment of each role the account hands out, for example:
+
+```powershell
+New-ManagementRoleAssignment -SecurityGroup "terraform-msexchangeserver" `
+    -Role "Mail Recipients" -Delegating
+```
+
+A role group created a moment ago may not be found until Active Directory has replicated it. The accounts get their roles in a new session, and keep the rights of every other role group they are members of. A new version of the provider can need more roles than an older one.
+
+### Organization Management
 
 Simpler, but broader: the account can run every Exchange cmdlet, including recipient, server and database management.
 
@@ -180,7 +230,7 @@ No interactive logon is needed: a **Windows service** or a **scheduled task** ru
          --config C:\GitLab-Runner-write\config.toml --service gitlab-runner-write
      ```
 
-  3. In **services.msc**, open the service, tab **Log On**: choose **This account**, enter `CONTOSO\svc-tf-exch-write` and its password, then restart the service. Windows grants the account **Log on as a service** at the same time.
+  3. In **services.msc**, open the service, tab **Log On**: choose **This account**, enter `CONTOSO\svc-terraform-write` and its password, then restart the service. Windows grants the account **Log on as a service** at the same time.
 
 ### One read account and one write account
 
@@ -188,8 +238,8 @@ The Exchange rights are those of the account the runner runs as. To keep `terraf
 
 | Runner | Account | Exchange role group | Runs |
 |---|---|---|---|
-| tag `exchange-read` | `CONTOSO\svc-tf-exch-read` | View-Only Organization Management | `plan` on merge requests, scheduled drift detection |
-| tag `exchange-write` | `CONTOSO\svc-tf-exch-write` | `terraform-msexchangeserver`, created by [`tools/new_role_group.ps1`](#permissions) | `apply` only, from the default branch |
+| tag `exchange-read` | `CONTOSO\svc-terraform-read` | View-Only Organization Management and `terraform-msexchangeserver-read` | `plan` on merge requests, scheduled drift detection |
+| tag `exchange-write` | `CONTOSO\svc-terraform-write` | `terraform-msexchangeserver` (see [Permissions](#permissions)) | `apply` only, from the default branch |
 
 Register the write runner as a **protected** runner, so that it only runs jobs of protected branches: a merge request cannot run code under the write account. The pipeline picks the runner by tag:
 
@@ -220,7 +270,7 @@ If the read account or the pipeline of a merge request is misused, the configura
 
 ### Checking the account
 
-From a PowerShell session running as the account (for example `runas /user:CONTOSO\svc-tf-exch-read powershell.exe` on a test machine), the same check as above without `-Credential`:
+From a PowerShell session running as the account (for example `runas /user:CONTOSO\svc-terraform-read powershell.exe` on a test machine), the same check as above without `-Credential`:
 
 ```powershell
 whoami
@@ -230,7 +280,7 @@ Invoke-Command -Session $session -ScriptBlock { Get-AcceptedDomain }
 Remove-PSSession $session
 ```
 
-When the connection fails, the provider's error names the account it ran as: `Failed to connect to Exchange Server (exch01.contoso.local) as CONTOSO\svc-tf-exch-read: ...`. Check that the machine is joined to the domain, that `server` is the FQDN registered in Active Directory, that `klist` shows a ticket for the account, and that the account is a member of an Exchange role group.
+When the connection fails, the provider's error names the account it ran as: `Failed to connect to Exchange Server (exch01.contoso.local) as CONTOSO\svc-terraform-read: ...`. Check that the machine is joined to the domain, that `server` is the FQDN registered in Active Directory, that `klist` shows a ticket for the account, and that the account is a member of an Exchange role group.
 
 ---
 

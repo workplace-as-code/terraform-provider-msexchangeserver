@@ -62,7 +62,7 @@ resource "msexchangeserver_organization_config" "this" {
 
 ## Permissions
 
-The provider's account needs the **Organization Configuration** management role, which the role group created by [`tools/new_role_group.ps1`](https://github.com/workplace-as-code/terraform-provider-msexchangeserver/blob/main/tools/new_role_group.ps1) and the **Organization Management** role group include. The read account gets `Get-AuthenticationPolicy` from the read role group of the same script: View-Only Organization Management does not contain it. See the [Authentication guide](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/guides/authentication).
+The provider's account needs the **Organization Configuration** management role, which the **Organization Management** role group includes. View-Only Organization Management does not contain `Get-AuthenticationPolicy`: the read-only account gets it from the custom role of the guide's read-only table. See the [Authentication guide](https://registry.terraform.io/providers/workplace-as-code/msexchangeserver/latest/docs/guides/authentication#read-only-account).
 
 ## Microsoft documentation
 

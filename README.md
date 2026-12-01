@@ -73,7 +73,7 @@ Data sources: `msexchangeserver_accepted_domain`, `msexchangeserver_accepted_dom
 
 ### Requirements
 - Terraform >= 1.5, on a Windows machine joined to the Active Directory domain, with Windows PowerShell 5.1 (built into Windows)
-- The FQDN of an Exchange server (or several in `servers`, tried in order), and an account in an Exchange role group. [`tools/new_role_group.ps1`](tools/new_role_group.ps1) creates one with only the roles the provider needs, instead of Organization Management (see the [Authentication guide](docs/guides/authentication.md))
+- The FQDN of an Exchange server (or several in `servers`, tried in order), and an account in an Exchange role group. A role group with only the roles the provider needs can replace Organization Management (see the [Authentication guide](docs/guides/authentication.md))
 - The account's password, the Kerberos identity Terraform runs as (`auth_method = "integrated"`), or a client certificate mapped to the account (`auth_method = "certificate"`, over HTTPS)
 
 The PowerShell bridge scripts are embedded in the provider binary: nothing else needs to be installed. The provider keeps a few PowerShell processes open during a run, so the remote session is opened once per process instead of once per resource (see [Performance tuning](#performance-tuning)).
