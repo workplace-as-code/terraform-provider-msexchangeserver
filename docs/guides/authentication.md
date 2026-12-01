@@ -124,7 +124,7 @@ $roles  = "Address Lists", "E-Mail Address Policies", "Journaling",
 New-RoleGroup -Name $prefix -Roles $roles
 
 Add-RoleGroupMember -Identity $prefix -BypassSecurityGroupManagerCheck `
-    -Member (Get-User "CONTOSO\svc-tf-exch-write").Identity
+    -Member (Get-User "CONTOSO\svc-terraform-write").Identity
 ```
 
 For the read-only account, create the custom role of its table with the first block, then:
@@ -133,7 +133,7 @@ For the read-only account, create the custom role of its table with the first bl
 $group = "terraform-msexchangeserver-read"
 New-RoleGroup -Name $group -Roles "terraform-msexchangeserver Read"
 
-$account = (Get-User "CONTOSO\svc-tf-exch-read").Identity
+$account = (Get-User "CONTOSO\svc-terraform-read").Identity
 Add-RoleGroupMember -Identity "View-Only Organization Management" -Member $account `
     -BypassSecurityGroupManagerCheck
 Add-RoleGroupMember -Identity $group -Member $account -BypassSecurityGroupManagerCheck
@@ -230,7 +230,7 @@ No interactive logon is needed: a **Windows service** or a **scheduled task** ru
          --config C:\GitLab-Runner-write\config.toml --service gitlab-runner-write
      ```
 
-  3. In **services.msc**, open the service, tab **Log On**: choose **This account**, enter `CONTOSO\svc-tf-exch-write` and its password, then restart the service. Windows grants the account **Log on as a service** at the same time.
+  3. In **services.msc**, open the service, tab **Log On**: choose **This account**, enter `CONTOSO\svc-terraform-write` and its password, then restart the service. Windows grants the account **Log on as a service** at the same time.
 
 ### One read account and one write account
 
@@ -238,8 +238,8 @@ The Exchange rights are those of the account the runner runs as. To keep `terraf
 
 | Runner | Account | Exchange role group | Runs |
 |---|---|---|---|
-| tag `exchange-read` | `CONTOSO\svc-tf-exch-read` | View-Only Organization Management and `terraform-msexchangeserver-read` | `plan` on merge requests, scheduled drift detection |
-| tag `exchange-write` | `CONTOSO\svc-tf-exch-write` | `terraform-msexchangeserver` (see [Permissions](#permissions)) | `apply` only, from the default branch |
+| tag `exchange-read` | `CONTOSO\svc-terraform-read` | View-Only Organization Management and `terraform-msexchangeserver-read` | `plan` on merge requests, scheduled drift detection |
+| tag `exchange-write` | `CONTOSO\svc-terraform-write` | `terraform-msexchangeserver` (see [Permissions](#permissions)) | `apply` only, from the default branch |
 
 Register the write runner as a **protected** runner, so that it only runs jobs of protected branches: a merge request cannot run code under the write account. The pipeline picks the runner by tag:
 
@@ -270,7 +270,7 @@ If the read account or the pipeline of a merge request is misused, the configura
 
 ### Checking the account
 
-From a PowerShell session running as the account (for example `runas /user:CONTOSO\svc-tf-exch-read powershell.exe` on a test machine), the same check as above without `-Credential`:
+From a PowerShell session running as the account (for example `runas /user:CONTOSO\svc-terraform-read powershell.exe` on a test machine), the same check as above without `-Credential`:
 
 ```powershell
 whoami
@@ -280,7 +280,7 @@ Invoke-Command -Session $session -ScriptBlock { Get-AcceptedDomain }
 Remove-PSSession $session
 ```
 
-When the connection fails, the provider's error names the account it ran as: `Failed to connect to Exchange Server (exch01.contoso.local) as CONTOSO\svc-tf-exch-read: ...`. Check that the machine is joined to the domain, that `server` is the FQDN registered in Active Directory, that `klist` shows a ticket for the account, and that the account is a member of an Exchange role group.
+When the connection fails, the provider's error names the account it ran as: `Failed to connect to Exchange Server (exch01.contoso.local) as CONTOSO\svc-terraform-read: ...`. Check that the machine is joined to the domain, that `server` is the FQDN registered in Active Directory, that `klist` shows a ticket for the account, and that the account is a member of an Exchange role group.
 
 ---
 
