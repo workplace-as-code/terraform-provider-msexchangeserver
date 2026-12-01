@@ -711,17 +711,15 @@ func TestListSkipsBuiltInAssignments(t *testing.T) {
 // "\<role>", and a custom one somebody made the default outside Terraform) and
 // the assignments that give them their roles. Like Exchange,
 // Remove-RoleAssignmentPolicy refuses a policy that still has assignments.
+// The removal of an assignment can time out, before or after Exchange did it,
+// and the removal of an assignment that is gone answers the "not found" text of
+// Exchange Server, which also says "try again".
 const policyAuth = `param([string]$Server = "", [string]$Username = "", [string]$Password = "")
 $BridgeRole = "Mailbox"
 $BridgeNoConfirm = @{ Confirm = $false }
 function global:Start-Sleep { param([int]$Seconds) }
 if (-not (Get-Variable -Scope Global -Name Policies -ErrorAction SilentlyContinue)) {
     $global:Calls = [System.Collections.Generic.List[string]]::new()
-    $global:FailRemovePolicy = $false
-    $global:FailNewAssignment = ""
-    $global:FailRemoveAssignment = ""
-    $global:Policies = [ordered]@{}
-    $global:Assignments = [ordered]@{}
     function global:Add-StubPolicy($Name, $IsDefault, $Slash, [string[]]$Roles) {
         $global:Policies[$Name] = [pscustomobject]@{ Name = $Name; Description = "stub"; IsDefault = $IsDefault; Slash = $Slash }
         foreach ($r in $Roles) { Add-StubAssignment $Name $r }
@@ -730,9 +728,24 @@ if (-not (Get-Variable -Scope Global -Name Policies -ErrorAction SilentlyContinu
         $n = "$Role-$Policy"
         $global:Assignments[$n] = [pscustomobject]@{ Name = $n; Role = $Role; RoleAssigneeName = $Policy; RoleAssigneeType = "RoleAssignmentPolicy" }
     }
-    Add-StubPolicy "Default Role Assignment Policy" $true $false @("MyBaseOptions", "MyContactInformation")
-    Add-StubPolicy "Paris Users" $false $true @("MyBaseOptions", "MyContactInformation")
-    Add-StubPolicy "Lyon Users" $true $false @("MyBaseOptions")
+    function global:Reset-Stub {
+        $global:FailRemovePolicy = $false
+        $global:FailNewAssignment = ""
+        $global:FailRemoveAssignment = ""
+        $global:TimeoutAssignment = ""
+        $global:TimeoutAfterRemoval = $false
+        $global:TimeoutEvery = $false
+        $global:Timeouts = 0
+        $global:MissingAssignment = ""
+        $global:Tries = 0
+        $global:FailReadAfterTimeout = ""
+        $global:Policies = [ordered]@{}
+        $global:Assignments = [ordered]@{}
+        Add-StubPolicy "Default Role Assignment Policy" $true $false @("MyBaseOptions", "MyContactInformation")
+        Add-StubPolicy "Paris Users" $false $true @("MyBaseOptions", "MyContactInformation")
+        Add-StubPolicy "Lyon Users" $true $false @("MyBaseOptions")
+    }
+    Reset-Stub
 }
 function global:Format-StubCall($Verb, $Bound) {
     $parts = foreach ($k in ($Bound.Keys | Sort-Object)) {
@@ -769,6 +782,7 @@ function global:Remove-RoleAssignmentPolicy { param($Identity, $Confirm)
     $global:Policies.Remove($Identity)
 }
 function global:Get-ManagementRoleAssignment { param($RoleAssignee, $Role, $ResultSize)
+    if ($global:FailReadAfterTimeout -and $global:Timeouts -gt 0) { throw $global:FailReadAfterTimeout }
     @($global:Assignments.Values | Where-Object { (-not $RoleAssignee -or $_.RoleAssigneeName -eq $RoleAssignee) -and (-not $Role -or $_.Role -eq $Role) })
 }
 function global:New-ManagementRoleAssignment { param($Policy, $Role)
@@ -778,6 +792,20 @@ function global:New-ManagementRoleAssignment { param($Policy, $Role)
 }
 function global:Remove-ManagementRoleAssignment { param($Identity, $Confirm)
     if ($Confirm -ne $false) { throw "Remove-ManagementRoleAssignment asked for a confirmation" }
+    if ($Identity -in $global:TimeoutAssignment, $global:MissingAssignment) { $global:Tries++ }
+    if ($Identity -eq $global:TimeoutAssignment -and ($global:TimeoutEvery -or $global:Timeouts -eq 0)) {
+        $global:Timeouts++
+        if ($global:TimeoutAfterRemoval -and $global:Assignments.Contains($Identity)) {
+            $global:Calls.Add("RemoveAssignment $Identity")
+            $global:Assignments.Remove($Identity)
+        }
+        throw "The operation has timed out."
+    }
+    if ($Identity -eq $global:MissingAssignment -or -not $global:Assignments.Contains($Identity)) {
+        throw "The operation couldn't be performed because object '$Identity' couldn't be found on 'DC01.contoso.com'. " +
+            "Verify the name of the management role assignment and try again. You can retrieve the name of the role " +
+            "assignment using the Get-ManagementRoleAssignment cmdlet."
+    }
     if ($global:FailRemoveAssignment -eq $Identity) { throw "Remove-ManagementRoleAssignment failed for $Identity." }
     $global:Calls.Add("RemoveAssignment $Identity")
     $global:Assignments.Remove($Identity)
@@ -885,6 +913,92 @@ Step "restore" role_assignment_policy.ps1 Delete "Paris Users" $null
 		"assignments: MyBaseOptions-Paris Users,MyContactInformation-Paris Users",
 		"policy left: True",
 	)
+}
+
+// An assignment can be gone although its removal failed: Exchange did it, then
+// timed out, and the retry answers "not found". It counts as removed, so its
+// role is given back when the destroy fails later. "Not found" on the first
+// call stays an error, sent only once. When the last attempt times out too, the
+// script reads again: an assignment that is gone counts as removed; when it is
+// still there, or the read fails, the error is the one of the removal.
+func TestPolicyDeleteCountsRetriedRemovals(t *testing.T) {
+	out := runPolicyScripts(t, `
+function Run($Label) {
+    Step $Label role_assignment_policy.ps1 Delete "Paris Users" $null
+    "$Label timeouts: $global:Timeouts"
+    "$Label tries: $global:Tries"
+}
+$b = "MyBaseOptions-Paris Users"
+$c = "MyContactInformation-Paris Users"
+Reset-Stub
+$global:FailRemovePolicy = $true
+$global:TimeoutAssignment = $b
+$global:TimeoutAfterRemoval = $true
+Run "retried"
+Reset-Stub
+$global:TimeoutAssignment = $b
+Run "retriedok"
+Reset-Stub
+$global:MissingAssignment = $c
+Run "missing"
+# Every attempt on the last assignment times out.
+function Set-LastTimeout([bool]$AfterRemoval) {
+    Reset-Stub
+    $global:TimeoutAssignment = $c
+    $global:TimeoutEvery = $true
+    $global:TimeoutAfterRemoval = $AfterRemoval
+}
+Set-LastTimeout $true
+$global:FailRemovePolicy = $true
+Run "lastgone"
+Set-LastTimeout $true
+Run "lastgoneok"
+Set-LastTimeout $false
+Run "laststill"
+Set-LastTimeout $true
+$global:FailReadAfterTimeout = "Get-ManagementRoleAssignment failed."
+Run "lastreadfail"
+`)
+	const (
+		removeB = "RemoveAssignment MyBaseOptions-Paris Users"
+		removeC = "RemoveAssignment MyContactInformation-Paris Users"
+		newB    = "NewAssignment Policy=Paris Users Role=MyBaseOptions"
+		newC    = "NewAssignment Policy=Paris Users Role=MyContactInformation"
+		mailbox = "RoleAssignmentPolicy Delete failed: The role assignment policy Paris Users can't be removed " +
+			"because it is assigned to mailboxes."
+	)
+	expectLines(t, out,
+		"retried calls: "+removeB+"; "+removeC+"; "+newB+"; "+newC+"\n",
+		"retried timeouts: 1\n", "retried tries: 2\n",
+		"retriedok: {}",
+		"retriedok calls: "+removeB+"; "+removeC+"; RemovePolicy Paris Users\n",
+		"retriedok timeouts: 1\n", "retriedok tries: 2\n",
+		"missing calls: "+removeB+"; "+newB+"\n",
+		"missing tries: 1\n",
+		"RoleAssignmentPolicy Delete failed: The operation couldn't be performed because object "+
+			"'MyContactInformation-Paris Users' couldn't be found on 'DC01.contoso.com'.",
+		"lastgone calls: "+removeB+"; "+removeC+"; "+newB+"; "+newC+"\n",
+		"lastgone timeouts: 4\n",
+		"lastgoneok: {}",
+		"lastgoneok calls: "+removeB+"; "+removeC+"; RemovePolicy Paris Users\n",
+		"lastgoneok timeouts: 4\n",
+		"laststill calls: "+removeB+"; "+newB+"\n",
+		"laststill timeouts: 4\n",
+		"lastreadfail calls: "+removeB+"; "+removeC+"; "+newB+"\n",
+		"lastreadfail timeouts: 4\n",
+	)
+	// retried and lastgone: the policy removal is the error.
+	if n := strings.Count(out, mailbox); n != 2 {
+		t.Errorf("mailbox message %d times, want 2, in:\n%s", n, out)
+	}
+	// laststill and lastreadfail: the removal of the assignment is the error.
+	timedOut := "RoleAssignmentPolicy Delete failed: The operation has timed out."
+	if n := strings.Count(out, timedOut); n != 2 {
+		t.Errorf("timeout message %d times, want 2, in:\n%s", n, out)
+	}
+	if strings.Contains(out, "Get-ManagementRoleAssignment failed.") {
+		t.Errorf("the error of the second read is shown, in:\n%s", out)
+	}
 }
 
 // Exchange may write a role as "\<role>": the script gives the role name, the
