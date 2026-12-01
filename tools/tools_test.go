@@ -13,7 +13,8 @@ import (
 )
 
 var (
-	cmdletRe   = regexp.MustCompile(`\b(?:Add|Get|Set|New|Remove|Enable|Disable|Import|Update)-[A-Z][A-Za-z]+`)
+	cmdletRe = regexp.MustCompile(`\b(?:Add|Get|Set|New|Remove|Enable|Disable|Import|Update)` +
+		`-[A-Z][A-Za-z]+`)
 	functionRe = regexp.MustCompile(`(?m)^\s*function\s+([A-Za-z]+-[A-Za-z]+)`)
 )
 
@@ -199,7 +200,8 @@ func TestCmdletListFile(t *testing.T) {
 		return
 	}
 	if err != nil || string(data) != want {
-		t.Errorf("%s is out of date (%v): run %s=1 go test ./tools -run TestCmdletListFile", file, err, updateEnv)
+		t.Errorf("%s is out of date (%v): run %s=1 go test ./tools -run TestCmdletListFile",
+			file, err, updateEnv)
 	}
 }
 
