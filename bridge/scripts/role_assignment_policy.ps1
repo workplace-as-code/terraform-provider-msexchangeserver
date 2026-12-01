@@ -141,12 +141,23 @@ try {
                         # see it. After a retry, an earlier attempt did the removal.
                         $tries = [ref]0
                         $missing = [ref]$null
-                        Invoke-BridgeRetry {
-                            $tries.Value++
-                            try { Remove-ManagementRoleAssignment -Identity ([string]$a.Name) @BridgeNoConfirm } catch {
-                                if (-not (Test-BridgeNotFound $_.Exception.Message)) { throw }
-                                if ($tries.Value -eq 1) { $missing.Value = $_ }
+                        # When the removal gives up, Exchange may have done it: read again. The
+                        # assignment is gone: it counts as removed. Still there, or the read fails:
+                        # the error of the removal stands, never the one of the read.
+                        try {
+                            Invoke-BridgeRetry {
+                                $tries.Value++
+                                try { Remove-ManagementRoleAssignment -Identity ([string]$a.Name) @BridgeNoConfirm } catch {
+                                    if (-not (Test-BridgeNotFound $_.Exception.Message)) { throw }
+                                    if ($tries.Value -eq 1) { $missing.Value = $_ }
+                                }
                             }
+                        } catch {
+                            $removalError = $_
+                            $name = [string]$a.Name
+                            if (-not $name) { throw $removalError }
+                            try { $left = @(Get-BridgePolicyAssignments | Where-Object { [string]$_.Name -eq $name }) } catch { throw $removalError }
+                            if ($left.Count -gt 0) { throw $removalError }
                         }
                         if ($missing.Value) { throw $missing.Value }
                         $removed.Add($role)
@@ -155,7 +166,7 @@ try {
                     Remove-RoleAssignmentPolicy -Identity $Identity @BridgeNoConfirm
                 } catch {
                     # A policy that is already gone is not an error; an
-                    # assignment that cannot be found is.
+                    # assignment not found on the first attempt is.
                     if (-not ($removingPolicy -and (Test-BridgeNotFound $_.Exception.Message))) {
                         # Exchange refuses a policy that mailboxes still use,
                         # and a removal can fail half way: give back the roles

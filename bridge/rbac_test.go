@@ -738,6 +738,7 @@ if (-not (Get-Variable -Scope Global -Name Policies -ErrorAction SilentlyContinu
         $global:Timeouts = 0
         $global:MissingAssignment = ""
         $global:Tries = 0
+        $global:FailReadAfterTimeout = ""
         $global:Policies = [ordered]@{}
         $global:Assignments = [ordered]@{}
         Add-StubPolicy "Default Role Assignment Policy" $true $false @("MyBaseOptions", "MyContactInformation")
@@ -781,6 +782,7 @@ function global:Remove-RoleAssignmentPolicy { param($Identity, $Confirm)
     $global:Policies.Remove($Identity)
 }
 function global:Get-ManagementRoleAssignment { param($RoleAssignee, $Role, $ResultSize)
+    if ($global:FailReadAfterTimeout -and $global:Timeouts -gt 0) { throw $global:FailReadAfterTimeout }
     @($global:Assignments.Values | Where-Object { (-not $RoleAssignee -or $_.RoleAssigneeName -eq $RoleAssignee) -and (-not $Role -or $_.Role -eq $Role) })
 }
 function global:New-ManagementRoleAssignment { param($Policy, $Role)
@@ -916,7 +918,9 @@ Step "restore" role_assignment_policy.ps1 Delete "Paris Users" $null
 // An assignment can be gone although its removal failed: Exchange did it, then
 // timed out, and the retry answers "not found". It counts as removed, so its
 // role is given back when the destroy fails later. "Not found" on the first
-// call stays an error, sent only once.
+// call stays an error, sent only once. When the last attempt times out too, the
+// script reads again: an assignment that is gone counts as removed; when it is
+// still there, or the read fails, the error is the one of the removal.
 func TestPolicyDeleteCountsRetriedRemovals(t *testing.T) {
 	out := runPolicyScripts(t, `
 function Run($Label) {
@@ -937,6 +941,23 @@ Run "retriedok"
 Reset-Stub
 $global:MissingAssignment = $c
 Run "missing"
+# Every attempt on the last assignment times out.
+function Set-LastTimeout([bool]$AfterRemoval) {
+    Reset-Stub
+    $global:TimeoutAssignment = $c
+    $global:TimeoutEvery = $true
+    $global:TimeoutAfterRemoval = $AfterRemoval
+}
+Set-LastTimeout $true
+$global:FailRemovePolicy = $true
+Run "lastgone"
+Set-LastTimeout $true
+Run "lastgoneok"
+Set-LastTimeout $false
+Run "laststill"
+Set-LastTimeout $true
+$global:FailReadAfterTimeout = "Get-ManagementRoleAssignment failed."
+Run "lastreadfail"
 `)
 	const (
 		removeB = "RemoveAssignment MyBaseOptions-Paris Users"
@@ -956,9 +977,27 @@ Run "missing"
 		"missing tries: 1\n",
 		"RoleAssignmentPolicy Delete failed: The operation couldn't be performed because object "+
 			"'MyContactInformation-Paris Users' couldn't be found on 'DC01.contoso.com'.",
+		"lastgone calls: "+removeB+"; "+removeC+"; "+newB+"; "+newC+"\n",
+		"lastgone timeouts: 4\n",
+		"lastgoneok: {}",
+		"lastgoneok calls: "+removeB+"; "+removeC+"; RemovePolicy Paris Users\n",
+		"lastgoneok timeouts: 4\n",
+		"laststill calls: "+removeB+"; "+newB+"\n",
+		"laststill timeouts: 4\n",
+		"lastreadfail calls: "+removeB+"; "+removeC+"; "+newB+"\n",
+		"lastreadfail timeouts: 4\n",
 	)
-	if n := strings.Count(out, mailbox); n != 1 {
-		t.Errorf("mailbox message %d times, want 1, in:\n%s", n, out)
+	// retried and lastgone: the policy removal is the error.
+	if n := strings.Count(out, mailbox); n != 2 {
+		t.Errorf("mailbox message %d times, want 2, in:\n%s", n, out)
+	}
+	// laststill and lastreadfail: the removal of the assignment is the error.
+	timedOut := "RoleAssignmentPolicy Delete failed: The operation has timed out."
+	if n := strings.Count(out, timedOut); n != 2 {
+		t.Errorf("timeout message %d times, want 2, in:\n%s", n, out)
+	}
+	if strings.Contains(out, "Get-ManagementRoleAssignment failed.") {
+		t.Errorf("the error of the second read is shown, in:\n%s", out)
 	}
 }
 
