@@ -122,23 +122,65 @@ var builtins = map[string]bool{
 	"Update-AddressList": true, "Update-GlobalAddressList": true, "Update-OfflineAddressBook": true,
 }
 
-func bridgeCmdlets(t *testing.T) []string {
+// bridgeScripts returns the content of the bridge scripts and the names of the
+// helper functions they define.
+func bridgeScripts(t *testing.T) (scripts []string, helpers map[string]bool) {
 	t.Helper()
 	files, err := filepath.Glob("../bridge/scripts/*.ps1")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no bridge scripts found: %v", err)
 	}
-	found := map[string]bool{}
-	helpers := map[string]bool{}
+	helpers = map[string]bool{}
 	for _, f := range files {
 		data, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
 		}
+		scripts = append(scripts, string(data))
 		for _, m := range functionRe.FindAllStringSubmatch(string(data), -1) {
 			helpers[m[1]] = true
 		}
-		for _, c := range cmdletRe.FindAllString(string(data), -1) {
+	}
+	return scripts, helpers
+}
+
+// verbNounRe matches any Verb-Noun token, whatever the verb.
+var verbNounRe = regexp.MustCompile(`\b[A-Z][A-Za-z]+-[A-Z][A-Za-z]+`)
+
+// powerShellCommands are the Verb-Noun tokens of the bridge scripts whose verb
+// cmdletRe does not know and that are not Exchange cmdlets. View-Only comes
+// from a comment.
+var powerShellCommands = map[string]bool{
+	"ConvertFrom-Json": true, "ConvertTo-Json": true, "ConvertTo-SecureString": true,
+	"ForEach-Object": true, "Invoke-Command": true, "Join-Path": true, "Out-Null": true,
+	"Select-Object": true, "Sort-Object": true, "Start-Sleep": true, "Test-Path": true,
+	"Where-Object": true, "Write-Error": true, "Write-Output": true, "View-Only": true,
+}
+
+// bridgeCmdlets only finds the verbs of cmdletRe: a cmdlet with another verb
+// would be missing from test/cmdlets.txt, and never checked by the preflight.
+func TestBridgeCmdletVerbsAreKnown(t *testing.T) {
+	scripts, helpers := bridgeScripts(t)
+	unknown := map[string]bool{}
+	for _, s := range scripts {
+		for _, c := range verbNounRe.FindAllString(s, -1) {
+			if cmdletRe.FindString(c) != c && !helpers[c] && !powerShellCommands[c] {
+				unknown[c] = true
+			}
+		}
+	}
+	for c := range unknown {
+		t.Errorf("%s: add its verb to cmdletRe if it is an Exchange cmdlet, "+
+			"else add it to powerShellCommands", c)
+	}
+}
+
+func bridgeCmdlets(t *testing.T) []string {
+	t.Helper()
+	scripts, helpers := bridgeScripts(t)
+	found := map[string]bool{}
+	for _, s := range scripts {
+		for _, c := range cmdletRe.FindAllString(s, -1) {
 			found[c] = true
 		}
 	}
