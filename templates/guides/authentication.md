@@ -110,7 +110,7 @@ foreach ($cmdlet in $remove) {
 }
 ```
 
-Then create the role group with the roles you need, the custom roles included, and add the write account to it. With the Exchange RBAC resources, add `"Role Management"` to the list:
+Then create the role group with the roles you need, the custom roles included, and add the write account to it. With the Exchange RBAC resources, add `"Role Management"` to the list. With the anti-spam resources on a Mailbox server, add `"Transport Hygiene"` to the list:
 
 ```powershell
 $prefix = "terraform-msexchangeserver"
